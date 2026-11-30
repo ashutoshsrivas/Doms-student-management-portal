@@ -11,7 +11,7 @@ import apiClient from '@/app/lib/apiClient';
 import Timeline from './Timeline';
 import RoadmapCanvas from './RoadmapCanvas';
 import Portal from './Portal';
-import { Goal, Milestone, MILESTONE_ICONS, Question, Roadmap, SessionInfo, daysUntil, fmtDate, visibleQuestions } from './types';
+import { Goal, Milestone, MILESTONE_ICONS, Question, Roadmap, SelfMilestone, SessionInfo, daysUntil, fmtDate, visibleQuestions } from './types';
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   target: FiTarget, flag: FiFlag, book: FiBookOpen, award: FiAward, briefcase: FiBriefcase,
@@ -35,6 +35,9 @@ type ResponseView = {
   totalStudents: number;
   students: { studentId: string; name: string; email: string; registrationNumber: string; answered: boolean; answers: Record<string, string>; submittedAt: string | null }[];
 };
+
+const apiMessage = (e: unknown) =>
+  (e as { response?: { data?: { message?: string } } })?.response?.data?.message || '';
 
 const GOAL_STATUS_STYLE: Record<string, string> = {
   APPROVED: 'bg-emerald-50 text-emerald-700',
@@ -71,6 +74,8 @@ export default function StaffRoadmap() {
   const [editingGoal, setEditingGoal] = useState<GoalRow | null>(null);
   const [goalDraft, setGoalDraft] = useState('');
   const [deletingGoal, setDeletingGoal] = useState<GoalRow | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [clearReason, setClearReason] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
 
   useEffect(() => {
@@ -230,9 +235,11 @@ export default function StaffRoadmap() {
     }
   };
 
-  const openStudent = async (row: StudentRow) => {
+  const openStudent = async (row: StudentRow) => reloadStudent(row.id);
+
+  const reloadStudent = async (userId: string) => {
     try {
-      const { data } = await apiClient.get(`/roadmap/student/${row.id}`);
+      const { data } = await apiClient.get(`/roadmap/student/${userId}`);
       setViewing(data);
     } catch (e: any) {
       toast.error(e?.response?.data?.message || 'Failed to load that roadmap');
@@ -249,6 +256,37 @@ export default function StaffRoadmap() {
   // ── One student's roadmap, read-only ──────────────────────────
   if (viewing) {
     const viewedGoalDate = viewing.session?.endDate || viewing.goal?.targetDate || null;
+    const studentId = viewing.student?.id || '';
+    const hasSomething = !!viewing.goal || viewing.selfMilestones.length > 0;
+
+    // One of the student's own milestones, taken off their roadmap. The
+    // goal and everything else stays where it is.
+    const removeOwnMilestone = async (m: SelfMilestone) => {
+      if (!confirm(`Remove "${m.title}" from ${viewing.student?.name || 'this student'}'s roadmap?\n\nThis cannot be undone.`)) return;
+      try {
+        const { data } = await apiClient.delete(`/roadmap/self-milestones/${m.id}`);
+        toast.success(data.message || 'Removed');
+        await reloadStudent(studentId);
+      } catch (e: unknown) {
+        toast.error(apiMessage(e) || 'Could not remove it');
+      }
+    };
+
+    const clearRoadmap = async () => {
+      try {
+        const { data } = await apiClient.delete(`/roadmap/student/${studentId}`, {
+          data: { reason: clearReason.trim() || undefined },
+        });
+        toast.success(data.message || 'Roadmap cleared');
+        setClearing(false);
+        setClearReason('');
+        await reloadStudent(studentId);
+        await load();
+      } catch (e: unknown) {
+        toast.error(apiMessage(e) || 'Could not clear the roadmap');
+      }
+    };
+
     const viewedDays = daysUntil(viewedGoalDate);
     return (
       <div className="space-y-4">
@@ -261,11 +299,22 @@ export default function StaffRoadmap() {
               {viewing.session?.name || 'No session'}
             </p>
           </div>
-          {viewing.goal && (
-            <span className={`ml-auto rounded-full px-2.5 py-1 text-[11px] font-semibold ${GOAL_STATUS_STYLE[viewing.goal.status] || ''}`}>
-              Goal {viewing.goal.status.toLowerCase()}
-            </span>
-          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {viewing.goal && (
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${GOAL_STATUS_STYLE[viewing.goal.status] || ''}`}>
+                Goal {viewing.goal.status.toLowerCase()}
+              </span>
+            )}
+            {canManageGoals && hasSomething && (
+              <button
+                type="button"
+                onClick={() => { setClearReason(''); setClearing(true); }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+              >
+                <FiTrash2 className="h-3.5 w-3.5" /> Clear this roadmap
+              </button>
+            )}
+          </div>
         </div>
 
         {viewing.goal ? (
@@ -368,6 +417,12 @@ export default function StaffRoadmap() {
                       {m.type === 'ACHIEVEMENT' ? <FiAward className="h-3.5 w-3.5 text-amber-500" /> : <FiStar className="h-3.5 w-3.5 text-emerald-600" />}
                       <span className="text-sm font-semibold text-gray-900">{m.title}</span>
                       <span className="ml-auto text-[11px] text-gray-500">{fmtDate(m.date)}</span>
+                      {canManageGoals && (
+                        <button type="button" onClick={() => removeOwnMilestone(m)} title="Remove this from their roadmap"
+                          className="rounded p-1 text-red-600 hover:bg-red-50">
+                          <FiTrash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                     {m.description && <p className="mt-0.5 whitespace-pre-line text-xs text-gray-600">{m.description}</p>}
                   </li>
@@ -389,6 +444,44 @@ export default function StaffRoadmap() {
             readOnlyLabel={`${viewing.student?.name || 'Student'} · read-only`}
             onClose={() => setCanvas(false)}
           />
+        )}
+
+        {clearing && (
+          <Portal>
+          <div className="fixed inset-0 z-[2100] flex items-center justify-center bg-black/50 p-4">
+            <div className="rm-rise w-full max-w-md rounded-3xl bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b px-5 py-4">
+                <h3 className="text-base font-bold text-gray-900">Clear this roadmap</h3>
+                <button type="button" onClick={() => setClearing(false)} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100"><FiX className="h-5 w-5" /></button>
+              </div>
+              <div className="space-y-3 px-5 py-4">
+                <p className="text-sm text-gray-600">
+                  {viewing.student?.name || 'This student'}&apos;s goal
+                  {viewing.selfMilestones.length ? ` and the ${viewing.selfMilestones.length} milestone${viewing.selfMilestones.length === 1 ? '' : 's'} they added themselves` : ''} will be removed.
+                  They open the roadmap to a fresh setup, with a note saying you cleared it.
+                </p>
+                <p className="rounded-xl bg-gray-50 px-3 py-2 text-[11px] leading-relaxed text-gray-500">
+                  The {viewing.milestones.length} milestone{viewing.milestones.length === 1 ? '' : 's'} placed by faculty stay.
+                  Those come off on the Milestones tab.
+                </p>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-gray-700">Reason for the student (optional)</label>
+                  <textarea rows={3} value={clearReason} onChange={(e) => setClearReason(e.target.value)} maxLength={2000}
+                    placeholder="e.g. Set a goal tied to your specialisation"
+                    className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 border-t px-5 py-4">
+                <button type="button" onClick={() => setClearing(false)}
+                  className="rounded-full border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+                <button type="button" onClick={clearRoadmap}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
+                  <FiTrash2 className="h-4 w-4" /> Clear it
+                </button>
+              </div>
+            </div>
+          </div>
+          </Portal>
         )}
 
         {responses && <ResponsesModal data={responses} onClose={() => setResponses(null)} />}

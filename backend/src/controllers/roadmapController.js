@@ -415,6 +415,51 @@ const roadmapController = {
     }
   },
 
+  // DELETE /api/roadmap/student/:userId — clear one student's roadmap.
+  //
+  // The same clean slate the goal deletion gives, but reachable from the
+  // student's own screen, and it works when there is no goal to delete: a
+  // student can have milestones on a roadmap whose goal went earlier.
+  // Milestones placed by staff are left alone — those belong to whoever
+  // placed them and come off on the Milestones tab.
+  clearStudentRoadmap: async (req, res) => {
+    try {
+      if (!isAdminish(req.user)) {
+        return res.status(403).json({ message: 'Only an admin, HOD or coordinator can clear a roadmap' });
+      }
+      const student = await User.findByPk(req.params.userId);
+      if (!student || student.approvedRole !== 'STUDENT') {
+        return res.status(404).json({ message: 'Student not found' });
+      }
+      const goal = await StudentGoal.findOne({ where: { userId: student.id } });
+      const own = await StudentMilestone.count({ where: { userId: student.id } });
+      if (!goal && !own) {
+        return res.status(400).json({ message: 'There is nothing on this roadmap to clear.' });
+      }
+
+      // Told once, with the reason, so the student is not left wondering
+      // where their roadmap went.
+      await RoadmapGoalNotice.create({
+        userId: student.id,
+        title: goal ? goal.title : 'Your roadmap',
+        reason: req.body?.reason ? String(req.body.reason).slice(0, 2000) : null,
+        deletedBy: req.user.id,
+      });
+      await StudentMilestone.destroy({ where: { userId: student.id } });
+      if (goal) await goal.destroy();
+      console.warn(`[roadmap] ${req.user.email} cleared the roadmap of ${student.email} (goal: ${goal ? 'yes' : 'none'}, own milestones: ${own})`);
+
+      res.json({
+        message: `Roadmap cleared${own ? ` — the goal and ${own} of their own milestone${own === 1 ? '' : 's'} are gone` : ''}`,
+        removedGoal: !!goal,
+        removedOwnMilestones: own,
+      });
+    } catch (err) {
+      console.error('roadmap.clearStudentRoadmap error:', err);
+      res.status(500).json({ message: 'Failed to clear the roadmap' });
+    }
+  },
+
   // PATCH /api/roadmap/goals/:id — admin/HOD/coordinator may correct a goal
   // or put an approved one back in front of the student.
   updateGoal: async (req, res) => {
@@ -857,11 +902,21 @@ const roadmapController = {
   },
 
   // DELETE /api/roadmap/self-milestones/:id
+  //
+  // The student's own, so theirs to remove — and an admin's too, for the
+  // one line that should not be on a roadmap. Taking the whole roadmap down
+  // was the only way to remove a single one before.
   deleteSelfMilestone: async (req, res) => {
     try {
       const m = await StudentMilestone.findByPk(req.params.id);
       if (!m) return res.status(404).json({ message: 'Not found' });
-      if (m.userId !== req.user.id) return res.status(403).json({ message: 'This is not yours to delete' });
+      const mine = m.userId === req.user.id;
+      if (!mine && !isAdminish(req.user)) {
+        return res.status(403).json({ message: 'This is not yours to delete' });
+      }
+      if (!mine) {
+        console.warn(`[roadmap] ${req.user.email} removed a student's own milestone "${m.title}" (student ${m.userId})`);
+      }
       await m.destroy();
       res.json({ message: 'Removed' });
     } catch (err) {

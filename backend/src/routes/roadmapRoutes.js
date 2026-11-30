@@ -21,6 +21,8 @@ router.delete('/goals/:id', ctrl.deleteGoal);
 router.post('/notices/:id/ack', ctrl.acknowledgeNotice);
 router.get('/students', ctrl.listStudents);
 router.get('/student/:userId', ctrl.studentRoadmap);
+// Clearing one student's roadmap from their own screen — admin/HOD/coordinator.
+router.delete('/student/:userId', ctrl.clearStudentRoadmap);
 
 // Staff milestones placed on a whole session's timeline
 router.get('/milestones', ctrl.listMilestones);
