@@ -1,11 +1,74 @@
+// What one answer looks like. Most are a line of text; a question that takes
+// an answer per line (numbers, ratings, months, fields) holds an object
+// keyed by that line.
+export type AnswerValue = string | Record<string, string>;
+export type Answers = Record<string, AnswerValue>;
+
+export type QuestionType =
+  | 'text' | 'textarea' | 'choice'
+  | 'heading'   // not a question: a title over the questions that follow
+  | 'number'    // one number
+  | 'numbers'   // a number against each line
+  | 'ratings'   // a slider against each line
+  | 'months'    // a month and year against each line
+  | 'fields';   // a short answer against each line
+
 export type Question = {
   id: string;
   label: string;
-  type: 'text' | 'textarea' | 'choice';
+  type: QuestionType;
+  /** The choices of a choice question, or the lines of a per-line one. */
   options?: string[];
+  /** A line of guidance shown under the wording. */
+  help?: string;
+  /** Top of the scale for ratings. */
+  scaleMax?: number;
   required?: boolean;
   /** Only ask this when an earlier choice went one of these ways. */
   showIf?: { questionId: string; values: string[] };
+};
+
+export const GRID_TYPES: QuestionType[] = ['numbers', 'ratings', 'months', 'fields'];
+export const isGrid = (q: Pick<Question, 'type'>) => GRID_TYPES.includes(q.type);
+export const isHeading = (q: Pick<Question, 'type'>) => q.type === 'heading';
+
+export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
+  textarea: 'Long answer',
+  text: 'Short answer',
+  choice: 'Choice',
+  number: 'Number',
+  numbers: 'A number per line',
+  ratings: 'A rating slider per line',
+  months: 'A month and year per line',
+  fields: 'A short answer per line',
+  heading: 'Heading',
+};
+
+// The same test the server applies before it accepts a required answer.
+export const isAnswered = (q: Question, value: AnswerValue | undefined): boolean => {
+  if (isHeading(q)) return true;
+  if (isGrid(q)) {
+    if (!value || typeof value !== 'object') return false;
+    const items = q.options || [];
+    return items.length > 0 && items.every((item) => {
+      const v = String(value[item] ?? '').trim();
+      return q.type === 'ratings' ? Number(v) >= 1 : v !== '';
+    });
+  }
+  return typeof value === 'string' && value.trim() !== '';
+};
+
+// Whether there is anything at all to show for an answer.
+export const hasAnswer = (value: AnswerValue | undefined): boolean => {
+  if (!value) return false;
+  if (typeof value === 'object') return Object.values(value).some((v) => String(v ?? '').trim());
+  return String(value).trim() !== '';
+};
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const fmtMonth = (value: string) => {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(value || ''));
+  return m ? `${MONTH_NAMES[Number(m[2]) - 1] || m[2]} ${m[1]}` : value;
 };
 
 // Which questions this set of answers calls for. A branch can hang off a
@@ -13,7 +76,7 @@ export type Question = {
 // treats a question whose controller never came up as hidden too. The same
 // walk runs on the server — the orb decides what to show, the server decides
 // what to require.
-export const visibleQuestions = (questions: Question[], answers: Record<string, string>): Question[] => {
+export const visibleQuestions = (questions: Question[], answers: Answers): Question[] => {
   const shown = new Map<string, boolean>();
   const out: Question[] = [];
   for (const q of questions || []) {
@@ -31,7 +94,7 @@ export const visibleQuestions = (questions: Question[], answers: Record<string, 
 export type Goal = {
   id?: string;
   title: string;
-  answers: Record<string, string>;
+  answers: Answers;
   targetDate: string | null;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   decisionNote?: string;

@@ -11,7 +11,8 @@ import apiClient from '@/app/lib/apiClient';
 import Timeline from './Timeline';
 import RoadmapCanvas from './RoadmapCanvas';
 import Portal from './Portal';
-import { Goal, Milestone, MILESTONE_ICONS, Question, Roadmap, SelfMilestone, SessionInfo, daysUntil, fmtDate, visibleQuestions } from './types';
+import { Goal, Milestone, MILESTONE_ICONS, Question, QuestionType, QUESTION_TYPE_LABELS, Roadmap, SelfMilestone, SessionInfo, daysUntil, fmtDate, hasAnswer, isGrid, isHeading, visibleQuestions } from './types';
+import { AnswerView } from './QuestionInput';
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   target: FiTarget, flag: FiFlag, book: FiBookOpen, award: FiAward, briefcase: FiBriefcase,
@@ -374,17 +375,21 @@ export default function StaffRoadmap() {
               const asked = visibleQuestions(viewing.questions, answers);
               // Answers to questions nobody asks any more — an earlier set,
               // or a branch they moved away from. Shown rather than dropped.
-              const askedIds = new Set(asked.map((q) => q.id));
-              const leftover = Object.entries(answers).filter(([k, v]) => !askedIds.has(k) && String(v || '').trim());
+              const askedIds = new Set(asked.filter((q) => !isHeading(q)).map((q) => q.id));
+              const leftover = Object.entries(answers).filter(([k, v]) => !askedIds.has(k) && hasAnswer(v));
               return (
                 <>
                   <dl className="mt-2 space-y-2">
-                    {asked.map((q) => (
+                    {asked.map((q) => (isHeading(q) ? (
+                      <div key={q.id} className="border-t border-gray-100 pt-2 first:border-t-0 first:pt-0">
+                        <dt className="text-xs font-bold text-indigo-700">{q.label}</dt>
+                      </div>
+                    ) : (
                       <div key={q.id}>
                         <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{q.label}</dt>
-                        <dd className="whitespace-pre-line text-sm text-gray-800">{answers[q.id] || '—'}</dd>
+                        <dd><AnswerView question={q} value={answers[q.id]} /></dd>
                       </div>
-                    ))}
+                    )))}
                   </dl>
                   {leftover.length > 0 && (
                     <details className="mt-3 border-t border-gray-100 pt-2">
@@ -394,8 +399,8 @@ export default function StaffRoadmap() {
                       <dl className="mt-2 space-y-2">
                         {leftover.map(([k, v]) => (
                           <div key={k}>
-                            <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{k.replace(/_/g, ' ')}</dt>
-                            <dd className="whitespace-pre-line text-sm text-gray-600">{v}</dd>
+                            <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{viewing.questions.find((q) => q.id === k)?.label || k.replace(/_/g, ' ')}</dt>
+                            <dd><AnswerView value={v} muted /></dd>
                           </div>
                         ))}
                       </dl>
@@ -613,14 +618,33 @@ export default function StaffRoadmap() {
                 </div>
               </div>
               <dl className="mt-3 grid gap-2 border-t border-gray-100 pt-3 sm:grid-cols-2">
-                {Object.entries(g.answers || {}).filter(([, v]) => String(v || '').trim()).map(([k, v]) => (
-                  <div key={k}>
-                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
-                      {questions.find((q) => q.id === k)?.label || k.replace(/_/g, ' ')}
-                    </dt>
-                    <dd className="whitespace-pre-line text-sm text-gray-700">{v}</dd>
-                  </div>
-                ))}
+                {/* In the order the questions are asked, not the order the
+                    answers happen to be stored; what no longer has a
+                    question comes last, greyed. */}
+                {(() => {
+                  const answers = g.answers || {};
+                  const asked = visibleQuestions(questions, answers).filter((q) => !isHeading(q) && hasAnswer(answers[q.id]));
+                  const askedIds = new Set(asked.map((q) => q.id));
+                  const rest = Object.entries(answers).filter(([k, v]) => !askedIds.has(k) && hasAnswer(v));
+                  return (
+                    <>
+                      {asked.map((q) => (
+                        <div key={q.id} className={isGrid(q) ? 'sm:col-span-2' : ''}>
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">{q.label}</dt>
+                          <dd><AnswerView question={q} value={answers[q.id]} /></dd>
+                        </div>
+                      ))}
+                      {rest.map(([k, v]) => (
+                        <div key={k}>
+                          <dt className="text-[10px] font-semibold uppercase tracking-wide text-gray-300">
+                            Earlier · {questions.find((q) => q.id === k)?.label || k.replace(/_/g, ' ')}
+                          </dt>
+                          <dd><AnswerView value={v} muted /></dd>
+                        </div>
+                      ))}
+                    </>
+                  );
+                })()}
               </dl>
               {g.status !== 'PENDING' && (g.approvedByName || g.decisionNote) && (
                 <p className="mt-2 text-[11px] text-gray-500">
@@ -1046,9 +1070,18 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
     if (!first) return [];
     return (first.options || []).map((o) => ({
       option: o,
-      count: visibleQuestions(draft, { [first.id]: o }).length,
+      count: visibleQuestions(draft, { [first.id]: o }).filter((q) => !isHeading(q)).length,
     }));
   }, [draft]);
+  // Headings are not counted: question 7 is the seventh thing asked.
+  const numbers = useMemo(() => {
+    let n = 0;
+    return draft.map((q) => (isHeading(q) ? 0 : ++n));
+  }, [draft]);
+  const add = (type: QuestionType) => setDraft((prev) => [
+    ...prev,
+    { id: `${type === 'heading' ? 'h' : 'q'}${prev.length + 1}_${Date.now().toString(36)}`, label: '', type, required: false },
+  ]);
   const move = (i: number, by: number) => setDraft((prev) => {
     const next = [...prev];
     const to = i + by;
@@ -1058,7 +1091,9 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
   });
 
   const save = async () => {
-    if (draft.some((q) => !q.label.trim())) { toast.error('Every question needs wording'); return; }
+    if (draft.some((q) => !q.label.trim())) { toast.error('Every question and heading needs wording'); return; }
+    const bare = draft.find((q) => isGrid(q) && !(q.options || []).length);
+    if (bare) { toast.error(`“${bare.label.slice(0, 40)}” needs at least one line to answer`); return; }
     if (draft.some((q) => q.type === 'choice' && !(q.options || []).length)) {
       toast.error('A choice question needs some options to choose from'); return;
     }
@@ -1117,7 +1152,11 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
                 className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40">
                 <FiRefreshCw className="h-3.5 w-3.5" /> Defaults
               </button>
-              <button type="button" onClick={() => setDraft([...draft, { id: `q${draft.length + 1}_${Date.now().toString(36)}`, label: '', type: 'textarea', required: false }])}
+              <button type="button" onClick={() => add('heading')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+                <FiPlus className="h-3.5 w-3.5" /> Add heading
+              </button>
+              <button type="button" onClick={() => add('textarea')}
                 className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">
                 <FiPlus className="h-3.5 w-3.5" /> Add question
               </button>
@@ -1140,26 +1179,43 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
         {draft.map((q, i) => (
           <li
             key={q.id}
-            className={`rounded-2xl border border-gray-200 bg-white p-3 ${q.showIf ? 'ml-0 border-l-4 border-l-indigo-300 sm:ml-6' : ''}`}
+            className={`rounded-2xl border p-3 ${isHeading(q) ? 'border-indigo-200 bg-indigo-50/60' : 'border-gray-200 bg-white'} ${q.showIf ? 'ml-0 border-l-4 border-l-indigo-300 sm:ml-6' : ''}`}
           >
             <div className="flex items-start gap-2">
-              <span className="mt-2 w-5 flex-none text-center text-xs font-bold text-gray-400">{i + 1}</span>
+              <span className="mt-2 w-5 flex-none text-center text-xs font-bold text-gray-400">{isHeading(q) ? '§' : numbers[i]}</span>
               <div className="min-w-0 flex-1 space-y-2">
+                {isHeading(q) && (
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-indigo-600">
+                    Heading — shown over the questions below it, not asked
+                  </p>
+                )}
                 <textarea
-                  rows={2}
+                  rows={isHeading(q) ? 1 : 2}
                   value={q.label}
                   readOnly={!canEdit}
                   onChange={(e) => update(i, { label: e.target.value })}
                   maxLength={500}
-                  placeholder="e.g. What do you want to achieve by the end of this programme?"
-                  className={`w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 ${canEdit ? '' : 'bg-gray-50'}`}
+                  placeholder={isHeading(q) ? 'e.g. Measurable' : 'e.g. What do you want to achieve by the end of this programme?'}
+                  className={`w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 ${isHeading(q) ? 'font-bold' : ''} ${canEdit ? 'bg-white' : 'bg-gray-50'}`}
+                />
+                <input
+                  value={q.help || ''}
+                  readOnly={!canEdit}
+                  onChange={(e) => update(i, { help: e.target.value })}
+                  maxLength={300}
+                  placeholder={isHeading(q) ? 'A line under the heading (optional) — e.g. How will you know you have succeeded?' : 'A hint under the question (optional)'}
+                  className={`w-full rounded-xl border border-gray-200 px-3 py-1.5 text-xs text-gray-700 ${canEdit ? 'bg-white' : 'bg-gray-50'}`}
                 />
                 <div className="flex flex-wrap items-center gap-2">
-                  <select value={q.type} disabled={!canEdit} onChange={(e) => update(i, { type: e.target.value as Question['type'] })}
-                    className="rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-gray-700 disabled:bg-gray-50">
-                    <option value="textarea">Long answer</option>
-                    <option value="text">Short answer</option>
-                    <option value="choice">Choice</option>
+                  <select value={q.type} disabled={!canEdit}
+                    onChange={(e) => {
+                      const type = e.target.value as QuestionType;
+                      update(i, { type, ...(type === 'heading' ? { required: false } : {}), ...(type === 'ratings' && !q.scaleMax ? { scaleMax: 5 } : {}) });
+                    }}
+                    className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-[11px] text-gray-700 disabled:bg-gray-50">
+                    {(Object.keys(QUESTION_TYPE_LABELS) as QuestionType[]).map((t) => (
+                      <option key={t} value={t}>{QUESTION_TYPE_LABELS[t]}</option>
+                    ))}
                   </select>
                   {q.type === 'choice' && (
                     <input value={(q.options || []).join(', ')} disabled={!canEdit}
@@ -1167,12 +1223,38 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
                       placeholder="Option one, option two"
                       className="flex-1 rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-gray-700 disabled:bg-gray-50" />
                   )}
-                  <label className="inline-flex items-center gap-1 text-[11px] text-gray-600">
-                    <input type="checkbox" checked={!!q.required} disabled={!canEdit}
-                      onChange={(e) => update(i, { required: e.target.checked })} /> required
-                  </label>
+                  {q.type === 'ratings' && (
+                    <label className="inline-flex items-center gap-1 text-[11px] text-gray-600">
+                      scale 1 to
+                      <select value={q.scaleMax || 5} disabled={!canEdit}
+                        onChange={(e) => update(i, { scaleMax: Number(e.target.value) })}
+                        className="rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-[11px] text-gray-700 disabled:bg-gray-50">
+                        {[3, 4, 5, 7, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {!isHeading(q) && (
+                    <label className="inline-flex items-center gap-1 text-[11px] text-gray-600">
+                      <input type="checkbox" checked={!!q.required} disabled={!canEdit}
+                        onChange={(e) => update(i, { required: e.target.checked })} /> required
+                    </label>
+                  )}
                   <span className="text-[10px] text-gray-400">id: {q.id}</span>
                 </div>
+                {isGrid(q) && (
+                  <div>
+                    <LinesField
+                      lines={q.options || []}
+                      disabled={!canEdit}
+                      onChange={(options) => update(i, { options })}
+                    />
+                    <p className="mt-1 text-[11px] text-gray-500">
+                      One per line. The student gets{' '}
+                      {q.type === 'numbers' ? 'a number box' : q.type === 'ratings' ? 'a slider' : q.type === 'months' ? 'a month picker' : 'a short text box'}{' '}
+                      beside each.
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2 rounded-xl bg-gray-50 px-2.5 py-2">
                   <span className="text-[11px] font-semibold text-gray-600">Ask this</span>
@@ -1220,6 +1302,29 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
         ))}
       </ul>
     </div>
+  );
+}
+
+// The lines of a per-line question, typed one to a row. Holds its own text
+// so a blank row being typed is not swallowed before it has any letters.
+function LinesField({ lines, disabled, onChange }: {
+  lines: string[];
+  disabled: boolean;
+  onChange: (lines: string[]) => void;
+}) {
+  const [text, setText] = useState(lines.join('\n'));
+  return (
+    <textarea
+      rows={Math.max(3, text.split('\n').length)}
+      value={text}
+      disabled={disabled}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(e.target.value.split('\n').map((l) => l.trim()).filter(Boolean));
+      }}
+      placeholder={'Industry certifications\nLive projects or internships\nMock interviews'}
+      className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs text-gray-800 disabled:bg-gray-50"
+    />
   );
 }
 

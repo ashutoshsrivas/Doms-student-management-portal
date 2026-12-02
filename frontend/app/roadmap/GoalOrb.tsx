@@ -2,48 +2,65 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { FiArrowRight, FiArrowLeft, FiCheck, FiClock, FiRotateCcw } from 'react-icons/fi';
-import { Goal, Question, fmtDate, visibleQuestions } from './types';
+import { Answers, Goal, Question, fmtDate, isAnswered, isGrid, isHeading, visibleQuestions } from './types';
+import { GridInput, NumberInput } from './QuestionInput';
 
 type Props = {
   questions: Question[];
   goal: Goal | null;
   sessionEnd: string | null;
   saving: boolean;
-  onSave: (payload: { title: string; answers: Record<string, string>; targetDate: string | null }) => void;
+  onSave: (payload: { title: string; answers: Answers; targetDate: string | null }) => void;
 };
 
 // The orb: one question at a time, floating in front of a glowing sphere.
 // It keeps its own draft until the student sends it for approval.
 export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }: Props) {
   const [step, setStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>(goal?.answers || {});
+  const [answers, setAnswers] = useState<Answers>(goal?.answers || {});
   const targetDate = sessionEnd || goal?.targetDate || '';
   const [editing, setEditing] = useState(!goal);
 
   // Only the questions this student's own answers call for. Picking
   // "Startup" on the first question is what brings the startup questions
   // into existence; the list grows and shrinks as they change their mind.
-  const asked = useMemo(() => visibleQuestions(questions, answers), [questions, answers]);
+  // Headings ride along in the same list — they can belong to one branch —
+  // but they are not steps: each question just carries the heading it sits
+  // under.
+  const { asked, sectionOf } = useMemo(() => {
+    const list: Question[] = [];
+    const sections = new Map<string, Question>();
+    let heading: Question | null = null;
+    for (const q of visibleQuestions(questions, answers)) {
+      if (isHeading(q)) { heading = q; continue; }
+      if (heading) sections.set(q.id, heading);
+      list.push(q);
+    }
+    return { asked: list, sectionOf: sections };
+  }, [questions, answers]);
   const total = asked.length;
   // The list can shrink under the cursor, so never trust the raw index.
   const at = Math.min(step, Math.max(0, total - 1));
   const lastStep = at === total - 1;
   const current = asked[at];
   const answered = useMemo(
-    () => asked.filter((q) => String(answers[q.id] || '').trim()).length,
+    () => asked.filter((q) => isAnswered(q, answers[q.id])).length,
     [asked, answers],
   );
   const progress = Math.round((answered / Math.max(1, total)) * 100);
 
-  const canAdvance = !current?.required || !!String(answers[current.id] || '').trim();
+  const canAdvance = !current?.required || isAnswered(current, answers[current.id]);
+  const section = current ? sectionOf.get(current.id) : undefined;
+  const text = (id: string) => { const v = answers[id]; return typeof v === 'string' ? v : ''; };
 
   // The branch the student is on, named for the header chip.
   const branch = useMemo(() => {
     const parentIds = new Set(questions.map((q) => q.showIf?.questionId).filter(Boolean) as string[]);
     for (const q of asked) {
-      if (parentIds.has(q.id) && String(answers[q.id] || '').trim()) return String(answers[q.id]);
+      if (parentIds.has(q.id) && text(q.id).trim()) return text(q.id);
     }
     return '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questions, asked, answers]);
 
   const advance = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,7 +76,7 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
 
   const submit = () => {
     onSave({
-      title: String(answers.goal || '').trim() || String(answers[asked[0]?.id] || '').trim(),
+      title: text('goal').trim() || text(asked[0]?.id || '').trim(),
       answers,
       targetDate: targetDate || null,
     });
@@ -132,6 +149,12 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
         </div>
 
         <div key={current?.id || at} className="rm-rise w-full rounded-3xl border border-gray-100 bg-white/85 p-5 shadow-sm sm:p-6">
+          {section && (
+            <div className="-mx-5 -mt-5 mb-4 rounded-t-3xl border-b border-indigo-100 bg-gradient-to-r from-indigo-50 to-fuchsia-50 px-5 py-3 sm:-mx-6 sm:-mt-6 sm:px-6">
+              <p className="text-sm font-bold text-indigo-900">{section.label}</p>
+              {section.help && <p className="text-xs text-indigo-700/80">{section.help}</p>}
+            </div>
+          )}
           <div className="mb-1 flex items-center justify-between gap-2">
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-indigo-600">
@@ -151,6 +174,7 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
           {current ? (
             <>
               <label className="block text-base font-bold text-gray-900 sm:text-lg">{current.label}</label>
+              {current.help && <p className="mt-1 text-sm text-gray-500">{current.help}</p>}
               {current.type === 'choice' && (current.options || []).length ? (
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   {(current.options || []).map((o) => {
@@ -174,11 +198,23 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
                     );
                   })}
                 </div>
+              ) : isGrid(current) ? (
+                <GridInput
+                  question={current}
+                  value={answers[current.id]}
+                  onChange={(next) => setAnswers({ ...answers, [current.id]: next })}
+                />
+              ) : current.type === 'number' ? (
+                <NumberInput
+                  value={answers[current.id]}
+                  onChange={(next) => setAnswers({ ...answers, [current.id]: next })}
+                  onEnter={() => { if (canAdvance && !lastStep) setStep(at + 1); }}
+                />
               ) : current.type === 'textarea' ? (
                 <textarea
                   rows={4}
                   autoFocus
-                  value={answers[current.id] || ''}
+                  value={text(current.id)}
                   onChange={(e) => setAnswers({ ...answers, [current.id]: e.target.value })}
                   maxLength={2000}
                   placeholder="Take your time…"
@@ -187,7 +223,7 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
               ) : (
                 <input
                   autoFocus
-                  value={answers[current.id] || ''}
+                  value={text(current.id)}
                   onChange={(e) => setAnswers({ ...answers, [current.id]: e.target.value })}
                   maxLength={500}
                   placeholder="Type your answer…"
@@ -233,13 +269,11 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
             Your goal is for the <strong>end of your session</strong>{targetDate ? ` — ${fmtDate(targetDate)}` : ''}.
           </p>
 
-          <div className="mt-3 flex items-center justify-center gap-1.5">
-            {Array.from({ length: total }).map((_, i) => (
-              <span
-                key={i}
-                className={`h-1.5 rounded-full transition-all duration-500 ${i === at ? 'w-6 bg-indigo-600' : 'w-1.5 bg-gray-200'}`}
-              />
-            ))}
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-gray-100">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-fuchsia-600 transition-all duration-500"
+              style={{ width: `${Math.round(((at + 1) / Math.max(1, total)) * 100)}%` }}
+            />
           </div>
         </div>
 

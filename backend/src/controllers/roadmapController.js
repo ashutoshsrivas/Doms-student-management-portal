@@ -1,6 +1,10 @@
 const { Op } = require('sequelize');
 const {
   GOAL_QUESTIONS,
+  GOAL_QUESTION_TYPES,
+  GOAL_GRID_TYPES,
+  goalAnswered,
+  cleanGoalAnswer,
   visibleGoalQuestions,
   RoadmapSetting,
   MentorTeam,
@@ -101,13 +105,21 @@ function cleanQuestions(input) {
   return input
     .filter((q) => q && String(q.label || '').trim())
     .map((q, i) => {
+      const type = GOAL_QUESTION_TYPES.includes(q.type) ? q.type : 'textarea';
       const out = {
         id: String(q.id || `q${i + 1}`).trim().slice(0, 64) || `q${i + 1}`,
         label: String(q.label).trim().slice(0, 500),
-        type: ['text', 'textarea', 'choice'].includes(q.type) ? q.type : 'textarea',
-        options: Array.isArray(q.options) ? q.options.map((o) => String(o).slice(0, 200)).filter(Boolean) : [],
-        required: !!q.required,
+        type,
+        // The choices of a choice question, or the lines of one that takes
+        // an answer per line. De-duplicated: answers are keyed by the line.
+        options: type === 'choice' || GOAL_GRID_TYPES.includes(type)
+          ? [...new Set((Array.isArray(q.options) ? q.options : []).map((o) => String(o).trim().slice(0, 200)).filter(Boolean))].slice(0, 30)
+          : [],
+        required: type === 'heading' ? false : !!q.required,
       };
+      const help = String(q.help || '').trim().slice(0, 300);
+      if (help) out.help = help;
+      if (type === 'ratings') out.scaleMax = Math.min(10, Math.max(2, parseInt(q.scaleMax, 10) || 5));
       const rule = q.showIf;
       if (rule && String(rule.questionId || '').trim() && Array.isArray(rule.values) && rule.values.length) {
         out.showIf = {
@@ -292,20 +304,26 @@ const roadmapController = {
       if (!title) return res.status(400).json({ message: 'Write your goal as a SMART statement' });
 
       const questions = await goalQuestions();
-      const asked = visibleGoalQuestions(questions, answers);
-      for (const q of asked) {
-        if (q.required && !String(answers[q.id] || (q.id === 'goal' ? title : '')).trim()) {
-          return res.status(400).json({ message: `Please answer: ${q.label}` });
-        }
-      }
+      // Headings come through the same walk — they can sit inside a branch —
+      // but they are not asked, so they are never required and never stored.
+      const asked = visibleGoalQuestions(questions, answers).filter((q) => q.type !== 'heading');
       // A student who changes their mind — from Startup to Job, say — should
       // not carry the abandoned branch into the review. Answers to questions
       // no longer in the set at all are left alone: they are history.
-      const askedIds = new Set(asked.map((q) => q.id));
       const kept = {};
       for (const [key, value] of Object.entries(answers)) {
-        const known = questions.some((q) => q.id === key);
-        if (!known || askedIds.has(key)) kept[key] = value;
+        // …and so is an answer given to what has since become a heading.
+        const q = questions.find((x) => x.id === key);
+        if (!q || q.type === 'heading') kept[key] = value;
+      }
+      for (const q of asked) {
+        const cleaned = cleanGoalAnswer(q, q.id === 'goal' && !answers.goal ? title : answers[q.id]);
+        if (cleaned.error) return res.status(400).json({ message: cleaned.error });
+        if (q.required && !goalAnswered(q, cleaned.value)) {
+          return res.status(400).json({ message: `Please answer: ${q.label}` });
+        }
+        const empty = typeof cleaned.value === 'object' ? !Object.keys(cleaned.value).length : cleaned.value === '';
+        if (!empty) kept[q.id] = cleaned.value;
       }
 
       // Not the student's choice: the goal is for the end of their session.
@@ -961,9 +979,15 @@ const roadmapController = {
         if (ids.has(q.id)) return res.status(400).json({ message: `Two questions share the id "${q.id}"` });
         ids.add(q.id);
       }
+      if (!questions.some((q) => q.type !== 'heading')) {
+        return res.status(400).json({ message: 'Headings alone ask nothing — keep at least one question' });
+      }
       for (const q of questions) {
         if (q.type === 'choice' && !q.options.length) {
-          return res.status(400).json({ message: `"${q.label}" is a choice question with no options to choose from.` });
+          return res.status(400).json({ message: `"${q.label}" needs some options to choose from` });
+        }
+        if (GOAL_GRID_TYPES.includes(q.type) && !q.options.length) {
+          return res.status(400).json({ message: `"${q.label}" needs at least one line to answer` });
         }
       }
       const problems = branchErrors(questions);

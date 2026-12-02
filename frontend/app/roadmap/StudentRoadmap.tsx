@@ -8,7 +8,7 @@ import GoalOrb from './GoalOrb';
 import Timeline from './Timeline';
 import RoadmapCanvas from './RoadmapCanvas';
 import Portal from './Portal';
-import { GoalNotice, Milestone, Roadmap, SelfMilestone, daysUntil, fmtDate } from './types';
+import { Answers, GoalNotice, Milestone, Roadmap, SelfMilestone, daysUntil, fmtDate } from './types';
 
 export default function StudentRoadmap() {
   const [data, setData] = useState<Roadmap | null>(null);
@@ -35,7 +35,7 @@ export default function StudentRoadmap() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const saveGoal = async (payload: { title: string; answers: Record<string, string>; targetDate: string | null }) => {
+  const saveGoal = async (payload: { title: string; answers: Answers; targetDate: string | null }) => {
     try {
       setSaving(true);
       const { data: body } = await apiClient.post('/roadmap/goal', payload);

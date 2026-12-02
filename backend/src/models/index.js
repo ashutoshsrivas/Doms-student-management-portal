@@ -2599,10 +2599,25 @@ NotificationPromptResponse.belongsTo(User, { foreignKey: 'studentUserId', as: 'S
 // into the family business is never asked which company they are targeting.
 // `target`, `goal`, `why`, `first_step` and `measure` keep the ids they had
 // before branching existed, so answers already given stay where they were.
+// Question kinds the goal orb understands.
+//   heading  — not a question: a title over the questions that follow it
+//   text / textarea / choice — one answer, held as a string
+//   number   — one whole number, held as a string
+//   numbers / ratings / months / fields — one answer per line in `options`,
+//              held as an object keyed by that line: a count, a 1-to-N
+//              rating, a YYYY-MM month, or a short piece of text
+const GOAL_QUESTION_TYPES = ['text', 'textarea', 'choice', 'heading', 'number', 'numbers', 'ratings', 'months', 'fields'];
+const GOAL_GRID_TYPES = ['numbers', 'ratings', 'months', 'fields'];
+
+const J = { questionId: 'track', values: ['Jobs'] };
+const B = { questionId: 'track', values: ['Family business or startup'] };
+const H = { questionId: 'track', values: ['Higher education'] };
+
 const GOAL_QUESTIONS = [
   // ── Part A — everyone ──
   // Name, enrolment, section and email are not asked: the portal already
   // knows who is answering and shows it on every staff view of the goal.
+  { id: 'h_about', label: 'About you', type: 'heading' },
   {
     id: 'specialisation',
     label: 'Which specialisation (major) are you taking?',
@@ -2611,7 +2626,7 @@ const GOAL_QUESTIONS = [
     required: true,
   },
   { id: 'ug_degree', label: 'Your undergraduate degree and stream', type: 'text', required: true },
-  { id: 'work_experience', label: 'Work experience, in months', type: 'text', required: false },
+  { id: 'work_experience', label: 'Work experience, in months', help: 'Enter 0 if you have none.', type: 'number', required: false },
   {
     id: 'track',
     label: 'After completing the MBA, what is your primary goal?',
@@ -2622,44 +2637,89 @@ const GOAL_QUESTIONS = [
   { id: 'why', label: 'In one or two lines, what made you choose this track?', type: 'textarea', required: true },
 
   // ── Part B, Track 1 — Jobs ──
-  { id: 'target', label: 'Which job role do you want in your first placement?', type: 'text', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_sector', label: 'Which sector do you prefer? Up to two.', type: 'text', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_companies', label: 'Name three companies you would most like to join.', type: 'text', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
+  { id: 'h_job_specific', label: 'Specific', help: 'What exactly are you aiming for?', type: 'heading', showIf: J },
+  { id: 'target', label: 'Which job role do you want in your first placement?', type: 'text', required: true, showIf: J },
+  { id: 'job_sector', label: 'Which sector do you prefer? Up to two.', type: 'text', required: true, showIf: J },
+  { id: 'job_companies', label: 'Name three companies you would most like to join.', type: 'text', required: true, showIf: J },
   {
     id: 'job_location',
     label: 'Preferred job location',
     type: 'choice',
     options: ['Dehradun / Uttarakhand', 'Delhi NCR', 'Any metro city', 'Anywhere in India', 'Abroad'],
     required: true,
-    showIf: { questionId: 'track', values: ['Jobs'] },
+    showIf: J,
   },
-  { id: 'measure', label: 'Measurable — how will you know you have succeeded?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
+  { id: 'measure', label: 'Measurable', help: 'How will you know you have succeeded?', type: 'heading', showIf: J },
   {
     id: 'job_ctc',
     label: 'What annual salary (CTC) are you targeting?',
     type: 'choice',
     options: ['Below ₹4 lakh', '₹4–6 lakh', '₹6–8 lakh', '₹8–12 lakh', 'Above ₹12 lakh'],
     required: true,
-    showIf: { questionId: 'track', values: ['Jobs'] },
+    showIf: J,
   },
-  { id: 'job_milestones', label: 'How many of these will you complete before final placements? In this order: industry certifications, live projects or internships, mock interviews and group discussions, company applications submitted, new LinkedIn connections with industry professionals.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_achievable', label: 'Achievable — is it realistic for you?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_skills', label: 'Rate yourself 1 to 5 on the skills your target role needs, in this order: communication and presentation, domain knowledge of your specialisation, Excel and analytical tools, aptitude and reasoning, interview confidence.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_gap', label: 'Which two skill gaps will you close first, and how?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
+  {
+    id: 'job_milestones',
+    label: 'How many of these will you complete before final placements?',
+    help: 'Put a number against each. 0 is a fair answer.',
+    type: 'numbers',
+    options: [
+      'Industry certifications',
+      'Live projects or internships',
+      'Mock interviews and group discussions',
+      'Company applications submitted',
+      'New LinkedIn connections with industry professionals',
+    ],
+    required: true,
+    showIf: J,
+  },
+  { id: 'job_achievable', label: 'Achievable', help: 'Is it realistic for you?', type: 'heading', showIf: J },
+  {
+    id: 'job_skills',
+    label: 'Rate yourself on the skills your target role needs.',
+    help: '1 is just starting out, 5 is a real strength.',
+    type: 'ratings',
+    scaleMax: 5,
+    options: [
+      'Communication and presentation',
+      'Domain knowledge of your specialisation',
+      'Excel and analytical tools',
+      'Aptitude and reasoning',
+      'Interview confidence',
+    ],
+    required: true,
+    showIf: J,
+  },
+  { id: 'job_gap', label: 'Which two skill gaps will you close first, and how?', type: 'textarea', required: true, showIf: J },
   {
     id: 'job_hours',
     label: 'How many hours a week can you give to placement preparation, apart from classes?',
     type: 'choice',
     options: ['Less than 3', '3–5', '6–10', 'More than 10'],
     required: true,
-    showIf: { questionId: 'track', values: ['Jobs'] },
+    showIf: J,
   },
-  { id: 'job_relevant', label: 'Relevant — does this fit your strengths and your long-term plan?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_background', label: 'How does this role connect to your graduation background, interests or past experience?', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_five_years', label: 'Where do you see yourself five years after your first job?', type: 'text', required: false, showIf: { questionId: 'track', values: ['Jobs'] } },
-  { id: 'job_timeline', label: 'Time-bound — give a month and year for each: CV and LinkedIn profile ready, first certification completed, summer internship secured, internship completed, final placement offer received.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Jobs'] } },
+  { id: 'job_relevant', label: 'Relevant', help: 'Does this fit your strengths and your long-term plan?', type: 'heading', showIf: J },
+  { id: 'job_background', label: 'How does this role connect to your graduation background, interests or past experience?', type: 'textarea', required: false, showIf: J },
+  { id: 'job_five_years', label: 'Where do you see yourself five years after your first job?', type: 'text', required: false, showIf: J },
+  { id: 'h_job_time', label: 'Time-bound', help: 'When will each step be done?', type: 'heading', showIf: J },
+  {
+    id: 'job_timeline',
+    label: 'Give a month and year for each step.',
+    type: 'months',
+    options: [
+      'CV and LinkedIn profile ready',
+      'First certification completed',
+      'Summer internship secured',
+      'Internship completed',
+      'Final placement offer received',
+    ],
+    required: false,
+    showIf: J,
+  },
 
   // ── Part B, Track 2 — Family business, entrepreneurship or a startup ──
+  { id: 'h_biz_specific', label: 'Specific', help: 'What exactly are you building?', type: 'heading', showIf: B },
   {
     id: 'fam_path',
     label: 'Which path describes you best?',
@@ -2671,39 +2731,87 @@ const GOAL_QUESTIONS = [
       'Taking over a franchise or an existing business',
     ],
     required: true,
-    showIf: { questionId: 'track', values: ['Family business or startup'] },
+    showIf: B,
   },
-  { id: 'fam_business', label: 'Describe the business in one or two lines — the product or service, and who the customer is.', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Family business or startup'] } },
+  { id: 'fam_business', label: 'Describe the business in one or two lines — the product or service, and who the customer is.', type: 'textarea', required: true, showIf: B },
   {
     id: 'biz_sector',
     label: 'Industry or sector',
     type: 'choice',
     options: ['Manufacturing', 'Trading / Retail', 'Services', 'Agri / Food processing', 'Tourism / Hospitality', 'Tech / App-based', 'Green energy / Sustainability'],
     required: true,
-    showIf: { questionId: 'track', values: ['Family business or startup'] },
+    showIf: B,
   },
-  { id: 'fam_change', label: 'For a family business: what role will you take, and what new value will you add? For example digital marketing, a new product line, an export market, better financial control.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Family business or startup'] } },
+  { id: 'fam_change', label: 'For a family business: what role will you take, and what new value will you add?', help: 'For example digital marketing, a new product line, an export market, better financial control.', type: 'textarea', required: false, showIf: B },
   {
     id: 'biz_location',
     label: 'Where will the business operate?',
     type: 'choice',
     options: ['Local town or city', 'State level', 'National', 'Online / pan-India', 'International'],
     required: true,
-    showIf: { questionId: 'track', values: ['Family business or startup'] },
+    showIf: B,
   },
-  { id: 'biz_numbers', label: 'Your numbers for the first full year after the MBA: annual revenue, paying customers, employees, the month you reach break-even, and growth over the current family turnover where that applies.', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Family business or startup'] } },
-  { id: 'biz_capital', label: 'How much starting capital do you need, and where will it come from?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Family business or startup'] } },
-  { id: 'biz_readiness', label: 'Rate your readiness 1 to 5, in this order: understanding of the market and customers, financial planning and costing, sales and marketing, legal, tax and compliance, team building and leadership.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Family business or startup'] } },
-  { id: 'biz_mentors', label: 'Which mentors, contacts or resources can you count on? Family, alumni, industry experts, an incubator.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Family business or startup'] } },
-  { id: 'biz_problem', label: 'What problem does your business solve, and why are you the right person to solve it?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Family business or startup'] } },
-  { id: 'fam_ready', label: 'Which MBA subjects or skills will help you most in this venture?', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Family business or startup'] } },
-  { id: 'biz_timeline', label: 'Time-bound — give a month and year for each: idea validated with at least 20 possible customers, business plan or pitch deck ready, funding arranged, business registered or your new role defined, first sale or launch, break-even reached.', type: 'textarea', required: false, showIf: { questionId: 'track', values: ['Family business or startup'] } },
+  { id: 'h_biz_measure', label: 'Measurable', help: 'How will you know you have succeeded?', type: 'heading', showIf: B },
+  {
+    id: 'biz_numbers',
+    label: 'Your numbers for the first full year after the MBA.',
+    type: 'numbers',
+    options: [
+      'Annual revenue, in ₹ lakh',
+      'Paying customers',
+      'Employees',
+      'Months until you break even',
+    ],
+    required: true,
+    showIf: B,
+  },
+  { id: 'biz_growth', label: 'For a family business: the growth you are aiming for over the current turnover, in percent.', type: 'number', required: false, showIf: B },
+  { id: 'biz_capital', label: 'How much starting capital do you need, and where will it come from?', type: 'textarea', required: true, showIf: B },
+  { id: 'h_biz_achievable', label: 'Achievable', help: 'Is it realistic for you?', type: 'heading', showIf: B },
+  {
+    id: 'biz_readiness',
+    label: 'Rate your readiness.',
+    help: '1 is just starting out, 5 is a real strength.',
+    type: 'ratings',
+    scaleMax: 5,
+    options: [
+      'Understanding of the market and customers',
+      'Financial planning and costing',
+      'Sales and marketing',
+      'Legal, tax and compliance',
+      'Team building and leadership',
+    ],
+    required: true,
+    showIf: B,
+  },
+  { id: 'biz_mentors', label: 'Which mentors, contacts or resources can you count on?', help: 'Family, alumni, industry experts, an incubator.', type: 'textarea', required: false, showIf: B },
+  { id: 'h_biz_relevant', label: 'Relevant', help: 'Does this fit your strengths and your long-term plan?', type: 'heading', showIf: B },
+  { id: 'biz_problem', label: 'What problem does your business solve, and why are you the right person to solve it?', type: 'textarea', required: true, showIf: B },
+  { id: 'fam_ready', label: 'Which MBA subjects or skills will help you most in this venture?', type: 'textarea', required: false, showIf: B },
+  { id: 'h_biz_time', label: 'Time-bound', help: 'When will each step be done?', type: 'heading', showIf: B },
+  {
+    id: 'biz_timeline',
+    label: 'Give a month and year for each step.',
+    type: 'months',
+    options: [
+      'Idea validated with at least 20 possible customers',
+      'Business plan or pitch deck ready',
+      'Funding arranged',
+      'Business registered, or your new role defined',
+      'First sale or launch',
+      'Break-even reached',
+    ],
+    required: false,
+    showIf: B,
+  },
 
   // ── Part B, Track 3 — Higher education ──
-  { id: 'he_domain', label: 'Which domain and subject area do you want to pursue?', type: 'textarea', required: true, showIf: { questionId: 'track', values: ['Higher education'] } },
+  { id: 'h_he', label: 'Your plan for further study', type: 'heading', showIf: H },
+  { id: 'he_domain', label: 'Which domain and subject area do you want to pursue?', type: 'textarea', required: true, showIf: H },
 
   // ── Part C — everyone ──
-  { id: 'goal', label: 'Write your main goal as one SMART statement. By [month, year], I will [specific outcome], measured by [number or result], by doing [key actions].', type: 'textarea', required: true },
+  { id: 'h_commit', label: 'Your goal and commitment', type: 'heading' },
+  { id: 'goal', label: 'Write your main goal as one SMART statement.', help: 'By [month, year], I will [specific outcome], measured by [number or result], by doing [key actions].', type: 'textarea', required: true },
   { id: 'first_step', label: 'Three actions you will take in the next 30 days, each with the date you will finish it by.', type: 'textarea', required: true },
   { id: 'risks', label: 'What could stop you from reaching this goal?', type: 'textarea', required: true },
   {
@@ -2730,6 +2838,62 @@ const GOAL_QUESTIONS = [
     required: true,
   },
 ];
+
+// Whether an answer really answers its question. A question with a line per
+// item wants every line filled; a rating of 0 means the slider was never
+// moved. An older free-text answer to what is now such a question does not
+// count — the student is asked again, in the new shape.
+function goalAnswered(q, value) {
+  if (!q || q.type === 'heading') return true;
+  if (GOAL_GRID_TYPES.includes(q.type)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const items = Array.isArray(q.options) ? q.options : [];
+    return items.length > 0 && items.every((item) => {
+      const v = String(value[item] ?? '').trim();
+      return q.type === 'ratings' ? Number(v) >= 1 : v !== '';
+    });
+  }
+  if (value && typeof value === 'object') return false;
+  return String(value ?? '').trim() !== '';
+}
+
+// Put an answer into the shape its question holds. Returns { value } or
+// { error }. Anything not offered by the question is dropped, not stored.
+function cleanGoalAnswer(q, raw) {
+  if (GOAL_GRID_TYPES.includes(q.type)) {
+    // An earlier free-text answer the student has not touched: keep it.
+    if (typeof raw === 'string') return { value: raw.slice(0, 4000) };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { value: {} };
+    const max = Math.min(10, Math.max(2, parseInt(q.scaleMax, 10) || 5));
+    const out = {};
+    for (const item of Array.isArray(q.options) ? q.options : []) {
+      const v = String(raw[item] ?? '').trim();
+      if (v === '') continue;
+      if (q.type === 'numbers') {
+        if (!/^\d{1,9}(\.\d{1,2})?$/.test(v)) return { error: `"${item}" needs a number` };
+        out[item] = v;
+      } else if (q.type === 'ratings') {
+        const n = Number(v);
+        if (n === 0) continue;
+        if (!Number.isInteger(n) || n < 1 || n > max) return { error: `"${item}" needs a rating from 1 to ${max}` };
+        out[item] = String(n);
+      } else if (q.type === 'months') {
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) return { error: `"${item}" needs a month and year` };
+        out[item] = v;
+      } else {
+        out[item] = v.slice(0, 300);
+      }
+    }
+    return { value: out };
+  }
+  if (raw && typeof raw === 'object') return { value: '' };
+  const v = String(raw ?? '').trim();
+  if (q.type === 'number' && v !== '' && !/^\d{1,9}(\.\d{1,2})?$/.test(v)) {
+    return { error: `"${q.label}" needs a number` };
+  }
+  return { value: v.slice(0, 4000) };
+}
+
 
 // Which of those questions a particular set of answers calls for. A branch
 // hangs off a choice that may itself be hidden, so this walks in order and
@@ -3016,6 +3180,10 @@ module.exports = {
   Form,
   FormResponse,
   GOAL_QUESTIONS,
+  GOAL_QUESTION_TYPES,
+  GOAL_GRID_TYPES,
+  goalAnswered,
+  cleanGoalAnswer,
   visibleGoalQuestions,
   RoadmapSetting,
   StudentGoal,
