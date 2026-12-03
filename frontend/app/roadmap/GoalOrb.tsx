@@ -2,8 +2,8 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { FiArrowRight, FiArrowLeft, FiCheck, FiClock, FiRotateCcw } from 'react-icons/fi';
-import { Answers, Goal, Question, fmtDate, isAnswered, isGrid, isHeading, visibleQuestions } from './types';
-import { GridInput, NumberInput } from './QuestionInput';
+import { Answers, Goal, OTHER, Question, fmtDate, isAnswered, isGrid, isHeading, isOther, otherText, visibleQuestions } from './types';
+import { GridInput, NumberInput, TableInput } from './QuestionInput';
 
 type Props = {
   questions: Question[];
@@ -197,7 +197,31 @@ export default function GoalOrb({ questions, goal, sessionEnd, saving, onSave }:
                       </button>
                     );
                   })}
+                  {current.allowOther && (
+                    <div className={`rounded-2xl border px-4 py-3 sm:col-span-2 ${
+                      isOther(text(current.id)) ? 'border-indigo-500 bg-indigo-50 shadow-sm' : 'border-gray-200 bg-white'
+                    }`}>
+                      <label className="flex items-center gap-3 text-sm font-semibold text-gray-700">
+                        <span className="flex-none">{OTHER}:</span>
+                        <input
+                          value={isOther(text(current.id)) ? otherText(text(current.id)) : ''}
+                          onFocus={() => { if (!isOther(text(current.id))) setAnswers({ ...answers, [current.id]: `${OTHER}: ` }); }}
+                          onChange={(e) => setAnswers({ ...answers, [current.id]: `${OTHER}: ${e.target.value}` })}
+                          onKeyDown={(e) => { if (e.key === 'Enter' && canAdvance && !lastStep) setStep(at + 1); }}
+                          maxLength={200}
+                          placeholder="please specify"
+                          className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-normal text-gray-900 focus:border-indigo-400 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
+              ) : current.type === 'table' ? (
+                <TableInput
+                  question={current}
+                  value={answers[current.id]}
+                  onChange={(next) => setAnswers({ ...answers, [current.id]: next })}
+                />
               ) : isGrid(current) ? (
                 <GridInput
                   question={current}

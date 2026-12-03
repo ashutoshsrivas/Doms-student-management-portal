@@ -2606,8 +2606,17 @@ NotificationPromptResponse.belongsTo(User, { foreignKey: 'studentUserId', as: 'S
 //   numbers / ratings / months / fields — one answer per line in `options`,
 //              held as an object keyed by that line: a count, a 1-to-N
 //              rating, a YYYY-MM month, or a short piece of text
-const GOAL_QUESTION_TYPES = ['text', 'textarea', 'choice', 'heading', 'number', 'numbers', 'ratings', 'months', 'fields'];
-const GOAL_GRID_TYPES = ['numbers', 'ratings', 'months', 'fields'];
+//   table    — `options` are the rows and `columns` the blanks in each row;
+//              held as an object keyed "row — column"
+// A line that ends "(optional)" or "(if applicable)" may be left blank even
+// when the question is required. `allowOther` adds an "Other" the student
+// words themselves: a choice becomes "Other: …", a per-line question gains
+// one "Other: …" line.
+const GOAL_QUESTION_TYPES = ['text', 'textarea', 'choice', 'heading', 'number', 'numbers', 'ratings', 'months', 'fields', 'table'];
+const GOAL_GRID_TYPES = ['numbers', 'ratings', 'months', 'fields', 'table'];
+const GOAL_COLUMN_KINDS = ['text', 'number', 'date', 'month'];
+const goalLineOptional = (line) => /\((optional|if applicable)\)\s*$/i.test(String(line || ''));
+const goalCellKey = (row, column) => `${row} — ${column}`;
 
 const J = { questionId: 'track', values: ['Jobs'] };
 const B = { questionId: 'track', values: ['Family business or startup'] };
@@ -2626,7 +2635,7 @@ const GOAL_QUESTIONS = [
     required: true,
   },
   { id: 'ug_degree', label: 'Your undergraduate degree and stream', type: 'text', required: true },
-  { id: 'work_experience', label: 'Work experience, in months', help: 'Enter 0 if you have none.', type: 'number', required: false },
+  { id: 'work_experience', label: 'Work experience, in months', help: 'Enter 0 if you have none.', type: 'number', required: true },
   {
     id: 'track',
     label: 'After completing the MBA, what is your primary goal?',
@@ -2690,7 +2699,15 @@ const GOAL_QUESTIONS = [
     required: true,
     showIf: J,
   },
-  { id: 'job_gap', label: 'Which two skill gaps will you close first, and how?', type: 'textarea', required: true, showIf: J },
+  {
+    id: 'job_gap',
+    label: 'Which two skill gaps will you close first, and how?',
+    type: 'table',
+    options: ['Skill gap 1', 'Skill gap 2'],
+    columns: [{ label: 'The gap', kind: 'text' }, { label: 'How I will close it', kind: 'text' }],
+    required: true,
+    showIf: J,
+  },
   {
     id: 'job_hours',
     label: 'How many hours a week can you give to placement preparation, apart from classes?',
@@ -2700,8 +2717,8 @@ const GOAL_QUESTIONS = [
     showIf: J,
   },
   { id: 'job_relevant', label: 'Relevant', help: 'Does this fit your strengths and your long-term plan?', type: 'heading', showIf: J },
-  { id: 'job_background', label: 'How does this role connect to your graduation background, interests or past experience?', type: 'textarea', required: false, showIf: J },
-  { id: 'job_five_years', label: 'Where do you see yourself five years after your first job?', type: 'text', required: false, showIf: J },
+  { id: 'job_background', label: 'How does this role connect to your graduation background, interests or past experience?', type: 'textarea', required: true, showIf: J },
+  { id: 'job_five_years', label: 'Where do you see yourself five years after your MBA?', type: 'text', required: true, showIf: J },
   { id: 'h_job_time', label: 'Time-bound', help: 'When will each step be done?', type: 'heading', showIf: J },
   {
     id: 'job_timeline',
@@ -2714,7 +2731,8 @@ const GOAL_QUESTIONS = [
       'Internship completed',
       'Final placement offer received',
     ],
-    required: false,
+    allowOther: true,
+    required: true,
     showIf: J,
   },
 
@@ -2739,10 +2757,11 @@ const GOAL_QUESTIONS = [
     label: 'Industry or sector',
     type: 'choice',
     options: ['Manufacturing', 'Trading / Retail', 'Services', 'Agri / Food processing', 'Tourism / Hospitality', 'Tech / App-based', 'Green energy / Sustainability'],
+    allowOther: true,
     required: true,
     showIf: B,
   },
-  { id: 'fam_change', label: 'For a family business: what role will you take, and what new value will you add?', help: 'For example digital marketing, a new product line, an export market, better financial control.', type: 'textarea', required: false, showIf: B },
+  { id: 'fam_change', label: 'What role will you take in the family business, and what new value will you add?', help: 'For example digital marketing, a new product line, an export market, better financial control.', type: 'textarea', required: true, showIf: { questionId: 'fam_path', values: ['Joining and growing my family business'] } },
   {
     id: 'biz_location',
     label: 'Where will the business operate?',
@@ -2754,18 +2773,18 @@ const GOAL_QUESTIONS = [
   { id: 'h_biz_measure', label: 'Measurable', help: 'How will you know you have succeeded?', type: 'heading', showIf: B },
   {
     id: 'biz_numbers',
-    label: 'Your numbers for the first full year after the MBA.',
-    type: 'numbers',
+    label: 'Your target numbers for the first full year after the MBA.',
+    type: 'fields',
     options: [
-      'Annual revenue, in ₹ lakh',
-      'Paying customers',
-      'Employees',
-      'Months until you break even',
+      'Annual revenue',
+      'Count of customers',
+      'Count of employees',
+      'The month you reach break-even (if applicable)',
+      'Growth over the current turnover (if applicable)',
     ],
     required: true,
     showIf: B,
   },
-  { id: 'biz_growth', label: 'For a family business: the growth you are aiming for over the current turnover, in percent.', type: 'number', required: false, showIf: B },
   { id: 'biz_capital', label: 'How much starting capital do you need, and where will it come from?', type: 'textarea', required: true, showIf: B },
   { id: 'h_biz_achievable', label: 'Achievable', help: 'Is it realistic for you?', type: 'heading', showIf: B },
   {
@@ -2784,10 +2803,10 @@ const GOAL_QUESTIONS = [
     required: true,
     showIf: B,
   },
-  { id: 'biz_mentors', label: 'Which mentors, contacts or resources can you count on?', help: 'Family, alumni, industry experts, an incubator.', type: 'textarea', required: false, showIf: B },
+  { id: 'biz_mentors', label: 'Which mentors, contacts or resources can you count on?', help: 'Family, alumni, industry experts, an incubator.', type: 'textarea', required: true, showIf: B },
   { id: 'h_biz_relevant', label: 'Relevant', help: 'Does this fit your strengths and your long-term plan?', type: 'heading', showIf: B },
   { id: 'biz_problem', label: 'What problem does your business solve, and why are you the right person to solve it?', type: 'textarea', required: true, showIf: B },
-  { id: 'fam_ready', label: 'Which MBA subjects or skills will help you most in this venture?', type: 'textarea', required: false, showIf: B },
+  { id: 'fam_ready', label: 'Which MBA subjects or skills will help you most in this venture?', type: 'textarea', required: true, showIf: B },
   { id: 'h_biz_time', label: 'Time-bound', help: 'When will each step be done?', type: 'heading', showIf: B },
   {
     id: 'biz_timeline',
@@ -2801,7 +2820,8 @@ const GOAL_QUESTIONS = [
       'First sale or launch',
       'Break-even reached',
     ],
-    required: false,
+    allowOther: true,
+    required: true,
     showIf: B,
   },
 
@@ -2811,25 +2831,17 @@ const GOAL_QUESTIONS = [
 
   // ── Part C — everyone ──
   { id: 'h_commit', label: 'Your goal and commitment', type: 'heading' },
-  { id: 'goal', label: 'Write your main goal as one SMART statement.', help: 'By [month, year], I will [specific outcome], measured by [number or result], by doing [key actions].', type: 'textarea', required: true },
-  { id: 'first_step', label: 'Three actions you will take in the next 30 days, each with the date you will finish it by.', type: 'textarea', required: true },
-  { id: 'risks', label: 'What could stop you from reaching this goal?', type: 'textarea', required: true },
+  { id: 'goal', label: 'Write your main goal as one SMART statement.', help: 'Example: By [month, year], I will [specific outcome], measured by [number or result], by doing [key actions].', type: 'textarea', required: true },
   {
-    id: 'support',
-    label: 'What support do you most want from GESoM?',
-    type: 'choice',
-    options: [
-      'CV and LinkedIn review',
-      'Mock interviews and GD practice',
-      'Aptitude training',
-      'Industry mentor',
-      'Internship leads',
-      'Incubation and startup guidance',
-      'Funding and scheme awareness',
-      'Family business case discussions',
-    ],
-    required: false,
+    id: 'first_step',
+    label: 'Three actions I will take in the next 30 days',
+    type: 'table',
+    options: ['Action 1', 'Action 2', 'Action 3'],
+    columns: [{ label: 'Action', kind: 'text' }, { label: 'Date of completion', kind: 'date' }],
+    required: true,
   },
+  { id: 'risks', label: 'What could stop you from reaching this goal?', type: 'textarea', required: true },
+  { id: 'support', label: 'What support do you want from GESoM?', type: 'textarea', required: true },
   {
     id: 'declaration',
     label: 'I have set these goals myself, and I will review my progress with my mentor every fortnight.',
@@ -2839,22 +2851,63 @@ const GOAL_QUESTIONS = [
   },
 ];
 
-// Whether an answer really answers its question. A question with a line per
-// item wants every line filled; a rating of 0 means the slider was never
-// moved. An older free-text answer to what is now such a question does not
-// count — the student is asked again, in the new shape.
+// The blanks of a per-line or table question: the key each answer is stored
+// under, what kind of answer it takes, and whether it may be left empty.
+function goalCells(q) {
+  const rows = Array.isArray(q.options) ? q.options : [];
+  if (q.type === 'table') {
+    const cols = Array.isArray(q.columns) ? q.columns : [];
+    return rows.flatMap((row) => cols.map((c) => ({
+      key: goalCellKey(row, c.label), kind: GOAL_COLUMN_KINDS.includes(c.kind) ? c.kind : 'text', optional: false,
+    })));
+  }
+  const kind = { numbers: 'number', ratings: 'rating', months: 'month' }[q.type] || 'text';
+  return rows.map((row) => ({ key: row, kind, optional: goalLineOptional(row) }));
+}
+
+// Whether an answer really answers its question. A question with several
+// blanks wants every one filled, bar those marked optional; a rating of 0
+// means the slider was never moved. An older free-text answer to what is now
+// such a question does not count — the student is asked again, in the new
+// shape.
 function goalAnswered(q, value) {
   if (!q || q.type === 'heading') return true;
   if (GOAL_GRID_TYPES.includes(q.type)) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const items = Array.isArray(q.options) ? q.options : [];
-    return items.length > 0 && items.every((item) => {
-      const v = String(value[item] ?? '').trim();
-      return q.type === 'ratings' ? Number(v) >= 1 : v !== '';
+    const cells = goalCells(q);
+    return cells.length > 0 && cells.every((cell) => {
+      if (cell.optional) return true;
+      const v = String(value[cell.key] ?? '').trim();
+      return cell.kind === 'rating' ? Number(v) >= 1 : v !== '';
     });
   }
   if (value && typeof value === 'object') return false;
-  return String(value ?? '').trim() !== '';
+  const v = String(value ?? '').trim();
+  // "Other" picked but never worded is not an answer.
+  if (q.type === 'choice' && q.allowOther && /^Other:\s*$/i.test(v)) return false;
+  return v !== '';
+}
+
+function cleanGoalCell(kind, v, name, max) {
+  if (kind === 'number') {
+    if (!/^\d{1,9}(\.\d{1,2})?$/.test(v)) return { error: `"${name}" needs a number` };
+    return { value: v };
+  }
+  if (kind === 'rating') {
+    const n = Number(v);
+    if (n === 0) return { value: '' };
+    if (!Number.isInteger(n) || n < 1 || n > max) return { error: `"${name}" needs a rating from 1 to ${max}` };
+    return { value: String(n) };
+  }
+  if (kind === 'month') {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) return { error: `"${name}" needs a month and year` };
+    return { value: v };
+  }
+  if (kind === 'date') {
+    if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) return { error: `"${name}" needs a date` };
+    return { value: v };
+  }
+  return { value: v.slice(0, 500) };
 }
 
 // Put an answer into the shape its question holds. Returns { value } or
@@ -2866,22 +2919,22 @@ function cleanGoalAnswer(q, raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { value: {} };
     const max = Math.min(10, Math.max(2, parseInt(q.scaleMax, 10) || 5));
     const out = {};
-    for (const item of Array.isArray(q.options) ? q.options : []) {
-      const v = String(raw[item] ?? '').trim();
+    const cells = goalCells(q);
+    for (const cell of cells) {
+      const v = String(raw[cell.key] ?? '').trim();
       if (v === '') continue;
-      if (q.type === 'numbers') {
-        if (!/^\d{1,9}(\.\d{1,2})?$/.test(v)) return { error: `"${item}" needs a number` };
-        out[item] = v;
-      } else if (q.type === 'ratings') {
-        const n = Number(v);
-        if (n === 0) continue;
-        if (!Number.isInteger(n) || n < 1 || n > max) return { error: `"${item}" needs a rating from 1 to ${max}` };
-        out[item] = String(n);
-      } else if (q.type === 'months') {
-        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) return { error: `"${item}" needs a month and year` };
-        out[item] = v;
-      } else {
-        out[item] = v.slice(0, 300);
+      const cleaned = cleanGoalCell(cell.kind, v, cell.key, max);
+      if (cleaned.error) return cleaned;
+      if (cleaned.value !== '') out[cell.key] = cleaned.value;
+    }
+    // One line of the student's own, when the question allows it.
+    if (q.allowOther && q.type !== 'table' && q.type !== 'ratings') {
+      const own = Object.keys(raw).find((k) => /^Other:\s*\S/.test(k) && String(raw[k] ?? '').trim());
+      if (own) {
+        const key = `Other: ${own.replace(/^Other:\s*/, '').trim().slice(0, 150)}`;
+        const cleaned = cleanGoalCell(cells[0] ? cells[0].kind : 'text', String(raw[own]).trim(), key, max);
+        if (cleaned.error) return cleaned;
+        out[key] = cleaned.value;
       }
     }
     return { value: out };
@@ -2890,6 +2943,10 @@ function cleanGoalAnswer(q, raw) {
   const v = String(raw ?? '').trim();
   if (q.type === 'number' && v !== '' && !/^\d{1,9}(\.\d{1,2})?$/.test(v)) {
     return { error: `"${q.label}" needs a number` };
+  }
+  if (q.type === 'choice' && v !== '') {
+    const offered = (Array.isArray(q.options) ? q.options : []).includes(v);
+    if (!offered && !(q.allowOther && /^Other:/i.test(v))) return { error: `Pick one of the options for "${q.label}"` };
   }
   return { value: v.slice(0, 4000) };
 }
@@ -3182,6 +3239,7 @@ module.exports = {
   GOAL_QUESTIONS,
   GOAL_QUESTION_TYPES,
   GOAL_GRID_TYPES,
+  GOAL_COLUMN_KINDS,
   goalAnswered,
   cleanGoalAnswer,
   visibleGoalQuestions,

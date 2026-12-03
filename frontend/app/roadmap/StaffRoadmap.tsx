@@ -11,7 +11,7 @@ import apiClient from '@/app/lib/apiClient';
 import Timeline from './Timeline';
 import RoadmapCanvas from './RoadmapCanvas';
 import Portal from './Portal';
-import { Goal, Milestone, MILESTONE_ICONS, Question, QuestionType, QUESTION_TYPE_LABELS, Roadmap, SelfMilestone, SessionInfo, daysUntil, fmtDate, hasAnswer, isGrid, isHeading, visibleQuestions } from './types';
+import { ColumnKind, Goal, Milestone, MILESTONE_ICONS, Question, QuestionType, QUESTION_TYPE_LABELS, Roadmap, SelfMilestone, SessionInfo, daysUntil, fmtDate, hasAnswer, isGrid, isHeading, visibleQuestions } from './types';
 import { AnswerView } from './QuestionInput';
 
 const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -1094,6 +1094,8 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
     if (draft.some((q) => !q.label.trim())) { toast.error('Every question and heading needs wording'); return; }
     const bare = draft.find((q) => isGrid(q) && !(q.options || []).length);
     if (bare) { toast.error(`“${bare.label.slice(0, 40)}” needs at least one line to answer`); return; }
+    const flat = draft.find((q) => q.type === 'table' && !(q.columns || []).some((c) => c.label.trim()));
+    if (flat) { toast.error(`“${flat.label.slice(0, 40)}” needs at least one blank in each row`); return; }
     if (draft.some((q) => q.type === 'choice' && !(q.options || []).length)) {
       toast.error('A choice question needs some options to choose from'); return;
     }
@@ -1233,6 +1235,12 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
                       </select>
                     </label>
                   )}
+                  {['choice', 'numbers', 'months', 'fields'].includes(q.type) && (
+                    <label className="inline-flex items-center gap-1 text-[11px] text-gray-600">
+                      <input type="checkbox" checked={!!q.allowOther} disabled={!canEdit}
+                        onChange={(e) => update(i, { allowOther: e.target.checked })} /> add “Other: ____”
+                    </label>
+                  )}
                   {!isHeading(q) && (
                     <label className="inline-flex items-center gap-1 text-[11px] text-gray-600">
                       <input type="checkbox" checked={!!q.required} disabled={!canEdit}
@@ -1248,11 +1256,46 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
                       disabled={!canEdit}
                       onChange={(options) => update(i, { options })}
                     />
-                    <p className="mt-1 text-[11px] text-gray-500">
-                      One per line. The student gets{' '}
-                      {q.type === 'numbers' ? 'a number box' : q.type === 'ratings' ? 'a slider' : q.type === 'months' ? 'a month picker' : 'a short text box'}{' '}
-                      beside each.
-                    </p>
+                    {q.type === 'table' ? (
+                      <>
+                        <p className="mt-1 text-[11px] text-gray-500">The rows, one per line — e.g. Action 1, Action 2, Action 3.</p>
+                        <div className="mt-2 space-y-1.5">
+                          <p className="text-[11px] font-semibold text-gray-600">The blanks in each row</p>
+                          {(q.columns || []).map((c, ci) => (
+                            <div key={ci} className="flex items-center gap-2">
+                              <input value={c.label} disabled={!canEdit} maxLength={80}
+                                onChange={(e) => update(i, { columns: (q.columns || []).map((x, xi) => (xi === ci ? { ...x, label: e.target.value } : x)) })}
+                                placeholder="e.g. Date of completion"
+                                className="flex-1 rounded-lg border border-gray-200 bg-white px-2 py-1 text-[11px] text-gray-700 disabled:bg-gray-50" />
+                              <select value={c.kind} disabled={!canEdit}
+                                onChange={(e) => update(i, { columns: (q.columns || []).map((x, xi) => (xi === ci ? { ...x, kind: e.target.value as ColumnKind } : x)) })}
+                                className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-[11px] text-gray-700 disabled:bg-gray-50">
+                                <option value="text">Text</option>
+                                <option value="number">Number</option>
+                                <option value="date">Date</option>
+                                <option value="month">Month and year</option>
+                              </select>
+                              {canEdit && (
+                                <button type="button" onClick={() => update(i, { columns: (q.columns || []).filter((_, xi) => xi !== ci) })}
+                                  className="rounded p-1 text-red-600 hover:bg-red-50"><FiTrash2 className="h-3 w-3" /></button>
+                              )}
+                            </div>
+                          ))}
+                          {canEdit && (q.columns || []).length < 6 && (
+                            <button type="button" onClick={() => update(i, { columns: [...(q.columns || []), { label: '', kind: 'text' }] })}
+                              className="inline-flex items-center gap-1 rounded-full border border-gray-200 px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:bg-gray-50">
+                              <FiPlus className="h-3 w-3" /> Add a blank
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        One per line. The student gets{' '}
+                        {q.type === 'numbers' ? 'a number box' : q.type === 'ratings' ? 'a slider' : q.type === 'months' ? 'a month picker' : 'a short text box'}{' '}
+                        beside each. End a line with “(if applicable)” to let it be left blank.
+                      </p>
+                    )}
                   </div>
                 )}
 

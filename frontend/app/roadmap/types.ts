@@ -11,7 +11,11 @@ export type QuestionType =
   | 'numbers'   // a number against each line
   | 'ratings'   // a slider against each line
   | 'months'    // a month and year against each line
-  | 'fields';   // a short answer against each line
+  | 'fields'    // a short answer against each line
+  | 'table';    // rows down the side, a blank per column in each
+
+export type ColumnKind = 'text' | 'number' | 'date' | 'month';
+export type Column = { label: string; kind: ColumnKind };
 
 export type Question = {
   id: string;
@@ -23,12 +27,16 @@ export type Question = {
   help?: string;
   /** Top of the scale for ratings. */
   scaleMax?: number;
+  /** The blanks in each row of a table. */
+  columns?: Column[];
+  /** A choice gains "Other: …"; a per-line question gains one line of the student's own. */
+  allowOther?: boolean;
   required?: boolean;
   /** Only ask this when an earlier choice went one of these ways. */
   showIf?: { questionId: string; values: string[] };
 };
 
-export const GRID_TYPES: QuestionType[] = ['numbers', 'ratings', 'months', 'fields'];
+export const GRID_TYPES: QuestionType[] = ['numbers', 'ratings', 'months', 'fields', 'table'];
 export const isGrid = (q: Pick<Question, 'type'>) => GRID_TYPES.includes(q.type);
 export const isHeading = (q: Pick<Question, 'type'>) => q.type === 'heading';
 
@@ -41,7 +49,25 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   ratings: 'A rating slider per line',
   months: 'A month and year per line',
   fields: 'A short answer per line',
+  table: 'A table — rows and columns',
   heading: 'Heading',
+};
+
+// A line that ends "(optional)" or "(if applicable)" may be left blank.
+export const lineOptional = (line: string) => /\((optional|if applicable)\)\s*$/i.test(line || '');
+export const cellKey = (row: string, column: string) => `${row} — ${column}`;
+export const OTHER = 'Other';
+export const isOther = (value: string) => /^Other:/i.test(value || '');
+export const otherText = (value: string) => String(value || '').replace(/^Other:\s*/i, '');
+
+type Cell = { key: string; kind: ColumnKind | 'rating'; optional: boolean };
+export const cellsOf = (q: Question): Cell[] => {
+  const rows = q.options || [];
+  if (q.type === 'table') {
+    return rows.flatMap((row) => (q.columns || []).map((c) => ({ key: cellKey(row, c.label), kind: c.kind, optional: false })));
+  }
+  const kind: Cell['kind'] = q.type === 'numbers' ? 'number' : q.type === 'ratings' ? 'rating' : q.type === 'months' ? 'month' : 'text';
+  return rows.map((row) => ({ key: row, kind, optional: lineOptional(row) }));
 };
 
 // The same test the server applies before it accepts a required answer.
@@ -49,13 +75,16 @@ export const isAnswered = (q: Question, value: AnswerValue | undefined): boolean
   if (isHeading(q)) return true;
   if (isGrid(q)) {
     if (!value || typeof value !== 'object') return false;
-    const items = q.options || [];
-    return items.length > 0 && items.every((item) => {
-      const v = String(value[item] ?? '').trim();
-      return q.type === 'ratings' ? Number(v) >= 1 : v !== '';
+    const cells = cellsOf(q);
+    return cells.length > 0 && cells.every((cell) => {
+      if (cell.optional) return true;
+      const v = String(value[cell.key] ?? '').trim();
+      return cell.kind === 'rating' ? Number(v) >= 1 : v !== '';
     });
   }
-  return typeof value === 'string' && value.trim() !== '';
+  if (typeof value !== 'string') return false;
+  if (q.type === 'choice' && q.allowOther && /^Other:\s*$/i.test(value.trim())) return false;
+  return value.trim() !== '';
 };
 
 // Whether there is anything at all to show for an answer.
@@ -69,6 +98,10 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 export const fmtMonth = (value: string) => {
   const m = /^(\d{4})-(\d{2})$/.exec(String(value || ''));
   return m ? `${MONTH_NAMES[Number(m[2]) - 1] || m[2]} ${m[1]}` : value;
+};
+export const fmtCell = (value: string) => {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  return d ? `${d[3]} ${MONTH_NAMES[Number(d[2]) - 1] || d[2]} ${d[1]}` : fmtMonth(value);
 };
 
 // Which questions this set of answers calls for. A branch can hang off a

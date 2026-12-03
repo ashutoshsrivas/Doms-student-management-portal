@@ -3,6 +3,7 @@ const {
   GOAL_QUESTIONS,
   GOAL_QUESTION_TYPES,
   GOAL_GRID_TYPES,
+  GOAL_COLUMN_KINDS,
   goalAnswered,
   cleanGoalAnswer,
   visibleGoalQuestions,
@@ -120,6 +121,17 @@ function cleanQuestions(input) {
       const help = String(q.help || '').trim().slice(0, 300);
       if (help) out.help = help;
       if (type === 'ratings') out.scaleMax = Math.min(10, Math.max(2, parseInt(q.scaleMax, 10) || 5));
+      if (type === 'table') {
+        const seen = new Set();
+        out.columns = (Array.isArray(q.columns) ? q.columns : [])
+          .map((c) => ({
+            label: String((c && c.label) || '').trim().slice(0, 80),
+            kind: GOAL_COLUMN_KINDS.includes(c && c.kind) ? c.kind : 'text',
+          }))
+          .filter((c) => c.label && !seen.has(c.label) && seen.add(c.label))
+          .slice(0, 6);
+      }
+      if (q.allowOther && ['choice', 'numbers', 'months', 'fields'].includes(type)) out.allowOther = true;
       const rule = q.showIf;
       if (rule && String(rule.questionId || '').trim() && Array.isArray(rule.values) && rule.values.length) {
         out.showIf = {
@@ -988,6 +1000,9 @@ const roadmapController = {
         }
         if (GOAL_GRID_TYPES.includes(q.type) && !q.options.length) {
           return res.status(400).json({ message: `"${q.label}" needs at least one line to answer` });
+        }
+        if (q.type === 'table' && !q.columns.length) {
+          return res.status(400).json({ message: `"${q.label}" needs at least one column` });
         }
       }
       const problems = branchErrors(questions);

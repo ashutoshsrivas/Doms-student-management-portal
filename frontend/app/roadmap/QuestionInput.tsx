@@ -6,7 +6,7 @@
 // answer the same way.
 
 import { useState } from 'react';
-import { AnswerValue, Question, fmtMonth } from './types';
+import { AnswerValue, ColumnKind, Question, cellKey, fmtCell, fmtMonth, lineOptional } from './types';
 
 const asObject = (value: AnswerValue | undefined): Record<string, string> =>
   value && typeof value === 'object' ? value : {};
@@ -38,6 +38,20 @@ export function GridInput({ question: q, value, onChange }: GridProps) {
   // Remembered for as long as the question is on screen, so the note does
   // not vanish — and shift everything up — the moment they start filling in.
   const [earlier] = useState(typeof value === 'string' && value.trim() ? value : '');
+
+  // The one line of the student's own: stored as "Other: <what>". While the
+  // label is still empty the value waits in local state — there is no key to
+  // hold it under yet.
+  const ownKey = Object.keys(current).find((k) => /^Other:/.test(k)) || '';
+  const [ownLabel, setOwnLabel] = useState(ownKey.replace(/^Other:\s*/, ''));
+  const [ownValue, setOwnValue] = useState(ownKey ? current[ownKey] : '');
+  const writeOwn = (label: string, v: string) => {
+    const next = Object.fromEntries(Object.entries(current).filter(([k]) => !/^Other:/.test(k)));
+    if (label.trim()) next[`Other: ${label.trim()}`] = v;
+    onChange(next);
+  };
+  const renameOwn = (label: string) => { setOwnLabel(label); writeOwn(label, ownValue); };
+  const setOwn = (v: string) => { setOwnValue(v); writeOwn(ownLabel, v); };
 
   return (
     <div className="mt-3 space-y-2">
@@ -95,7 +109,10 @@ export function GridInput({ question: q, value, onChange }: GridProps) {
         <ul className="divide-y divide-gray-100 rounded-2xl border border-gray-200 bg-white">
           {items.map((item) => (
             <li key={item} className="flex flex-col gap-1.5 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <label className="text-sm font-semibold text-gray-800">{item}</label>
+              <label className="text-sm font-semibold text-gray-800">
+                {lineOptional(item) ? item.replace(/\s*\((optional|if applicable)\)\s*$/i, '') : item}
+                {lineOptional(item) && <span className="ml-1.5 whitespace-nowrap text-[11px] font-normal text-gray-400">if applicable</span>}
+              </label>
               {q.type === 'numbers' ? (
                 <input
                   inputMode="decimal"
@@ -124,8 +141,77 @@ export function GridInput({ question: q, value, onChange }: GridProps) {
               )}
             </li>
           ))}
+          {q.allowOther && (
+            <li className="flex flex-col gap-1.5 bg-gray-50/60 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <input
+                value={ownLabel}
+                onChange={(e) => renameOwn(e.target.value)}
+                maxLength={150}
+                placeholder="Any other — say what (optional)"
+                aria-label="Any other, specify"
+                className={`${fieldClass} w-full flex-1`}
+              />
+              {q.type === 'numbers' ? (
+                <input inputMode="decimal" value={ownValue} onChange={(e) => setOwn(numeric(e.target.value))}
+                  placeholder="0" aria-label="Any other, value" className={`${fieldClass} w-full text-right tabular-nums sm:w-28`} />
+              ) : q.type === 'months' ? (
+                <input type="month" value={ownValue} onChange={(e) => setOwn(e.target.value)}
+                  aria-label="Any other, month" className={`${fieldClass} w-full sm:w-44`} />
+              ) : (
+                <input value={ownValue} onChange={(e) => setOwn(e.target.value)} maxLength={300}
+                  aria-label="Any other, value" className={`${fieldClass} w-full sm:w-64`} />
+              )}
+            </li>
+          )}
         </ul>
       )}
+    </div>
+  );
+}
+
+// Rows down the side, a blank per column in each: "Action 1 — what, by when".
+export function TableInput({ question: q, value, onChange }: GridProps) {
+  const current = asObject(value);
+  const [earlier] = useState(typeof value === 'string' && value.trim() ? value : '');
+  const set = (key: string, v: string) => onChange({ ...current, [key]: v });
+  const cols = q.columns || [];
+  const widths: Record<ColumnKind, string> = { text: 'flex-1 min-w-0', number: 'sm:w-28', date: 'sm:w-44', month: 'sm:w-44' };
+
+  return (
+    <div className="mt-3 space-y-2">
+      {earlier && (
+        <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <span className="font-semibold">Your earlier answer:</span> {earlier}
+          <span className="mt-0.5 block text-amber-700">This question has changed — please fill it in again below.</span>
+        </p>
+      )}
+      <ul className="space-y-2">
+        {(q.options || []).map((row) => (
+          <li key={row} className="rounded-2xl border border-gray-200 bg-white px-4 py-3">
+            <p className="text-xs font-bold uppercase tracking-wide text-indigo-600">{row}</p>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+              {cols.map((c) => {
+                const key = cellKey(row, c.label);
+                return (
+                  <label key={c.label} className={`block w-full ${widths[c.kind]}`}>
+                    <span className="mb-1 block text-[11px] font-semibold text-gray-500">{c.label}</span>
+                    {c.kind === 'number' ? (
+                      <input inputMode="decimal" value={current[key] || ''} onChange={(e) => set(key, numeric(e.target.value))}
+                        placeholder="0" className={`${fieldClass} w-full text-right tabular-nums`} />
+                    ) : c.kind === 'text' ? (
+                      <input value={current[key] || ''} onChange={(e) => set(key, e.target.value)} maxLength={500}
+                        className={`${fieldClass} w-full`} />
+                    ) : (
+                      <input type={c.kind} value={current[key] || ''} onChange={(e) => set(key, e.target.value)}
+                        className={`${fieldClass} w-full`} />
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -157,7 +243,29 @@ export function AnswerView({ question, value, muted }: {
 }) {
   const tone = muted ? 'text-gray-600' : 'text-gray-800';
   if (value && typeof value === 'object') {
-    const items = question?.options?.length ? question.options : Object.keys(value);
+    if (question?.type === 'table') {
+      return (
+        <ul className="mt-0.5 space-y-1.5">
+          {(question.options || []).map((row) => (
+            <li key={row} className={`text-sm ${tone}`}>
+              <span className="text-[11px] font-bold uppercase tracking-wide text-gray-400">{row}</span>
+              <dl className="grid gap-x-4 sm:grid-cols-2">
+                {(question.columns || []).map((c) => (
+                  <div key={c.label}>
+                    <dt className="text-[11px] text-gray-400">{c.label}</dt>
+                    <dd className="font-medium">{fmtCell(String(value[cellKey(row, c.label)] ?? '').trim()) || '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    const listed = question?.options?.length ? question.options : [];
+    // The lines the question has, then anything else that was answered —
+    // the student's own "Other: …" line, or lines since renamed.
+    const items = [...listed, ...Object.keys(value).filter((k) => !listed.includes(k) && String(value[k] ?? '').trim())];
     const max = question ? scaleOf(question) : 5;
     return (
       <ul className="mt-0.5 space-y-1">
@@ -179,7 +287,7 @@ export function AnswerView({ question, value, muted }: {
                 </span>
               ) : (
                 <span className="flex-none font-semibold tabular-nums">
-                  {question?.type === 'months' ? fmtMonth(v) : v}
+                  {question?.type === 'months' ? fmtMonth(v) : fmtCell(v)}
                 </span>
               )}
             </li>
