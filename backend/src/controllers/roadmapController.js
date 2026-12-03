@@ -29,6 +29,11 @@ const STAFF_ROLES = [
 ];
 const isStaff = (user) => STAFF_ROLES.includes(user.role);
 const isAdminish = (user) => ['ADMIN', 'HOD', 'COORDINATOR'].includes(user.role);
+// The goal questions are the placement cell's instrument as much as the
+// office's, so the placement coordinator may rewrite them too. Read off the
+// true role: a trainer is treated as a placement coordinator elsewhere, but
+// not for this.
+const canEditGoalQuestions = (user) => isAdminish(user) || (user.rawRole || user.role) === 'PLACEMENT_COORDINATOR';
 const fullName = (u) => (u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email || '' : '');
 // DATEONLY columns come back as 'YYYY-MM-DD', but DATE columns (a session's
 // start/end) come back as a JS Date — stringifying that gives 'Fri Aug 07',
@@ -963,7 +968,7 @@ const roadmapController = {
       const row = await RoadmapSetting.findByPk(GOAL_QUESTIONS_KEY);
       res.json({
         questions,
-        canEdit: isAdminish(req.user),
+        canEdit: canEditGoalQuestions(req.user),
         isDefault: !row,
         defaults: GOAL_QUESTIONS,
       });
@@ -977,8 +982,8 @@ const roadmapController = {
   // already given stay on their goal; a question keeps its id when edited.
   setGoalQuestions: async (req, res) => {
     try {
-      if (!isAdminish(req.user)) {
-        return res.status(403).json({ message: 'Only an admin, HOD or coordinator can change the goal questions' });
+      if (!canEditGoalQuestions(req.user)) {
+        return res.status(403).json({ message: 'Only an admin, HOD, coordinator or placement coordinator can change the goal questions' });
       }
       if (req.body.reset) {
         await RoadmapSetting.destroy({ where: { key: GOAL_QUESTIONS_KEY } });

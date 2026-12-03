@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import {
   FiPlus, FiX, FiTrash2, FiEdit2, FiCheck, FiSearch, FiUsers, FiFlag, FiClock,
   FiTarget, FiBookOpen, FiAward, FiBriefcase, FiCalendar, FiStar, FiZap, FiCheckCircle, FiArrowLeft, FiEye,
-  FiMaximize2, FiRotateCcw, FiUserCheck, FiUser, FiRefreshCw,
+  FiMaximize2, FiRotateCcw, FiUserCheck, FiUser,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import Timeline from './Timeline';
@@ -1113,20 +1113,6 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
     }
   };
 
-  const reset = async () => {
-    if (!confirm('Go back to the default questions?')) return;
-    try {
-      setBusy(true);
-      const { data } = await apiClient.put('/roadmap/goal-questions', { reset: true });
-      toast.success(data.message || 'Reset');
-      await onSaved();
-    } catch (e: any) {
-      toast.error(e?.response?.data?.message || 'Failed to reset');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="space-y-3">
       <div className="rounded-2xl border border-gray-200 bg-white p-4">
@@ -1150,10 +1136,6 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
           </div>
           {canEdit && (
             <div className="flex items-center gap-2">
-              <button type="button" onClick={reset} disabled={busy || isDefault}
-                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40">
-                <FiRefreshCw className="h-3.5 w-3.5" /> Defaults
-              </button>
               <button type="button" onClick={() => add('heading')}
                 className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">
                 <FiPlus className="h-3.5 w-3.5" /> Add heading
@@ -1173,7 +1155,7 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
 
       {!canEdit && (
         <p className="rounded-2xl border border-gray-200 bg-white px-4 py-2.5 text-xs text-gray-500">
-          Only an admin, HOD or coordinator can change these.
+          Only an admin, HOD, coordinator or placement coordinator can change these.
         </p>
       )}
 
