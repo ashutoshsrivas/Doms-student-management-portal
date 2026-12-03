@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
   FiPlus, FiX, FiTrash2, FiEdit2, FiCheck, FiSearch, FiUsers, FiFlag, FiClock,
@@ -888,12 +888,15 @@ export default function StaffRoadmap() {
                             <option value="choice">Choice</option>
                           </select>
                           {q.type === 'choice' && (
-                            <input value={(q.options || []).join(', ')} onChange={(e) => {
-                              const next = [...(editing.questions || [])];
-                              next[i] = { ...q, options: e.target.value.split(',').map((o) => o.trim()).filter(Boolean) };
-                              setEditing({ ...editing, questions: next });
-                            }} placeholder="Option one, option two"
-                              className="flex-1 rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-gray-700" />
+                            <div className="w-full">
+                              <LinesField lines={q.options || []} disabled={false} placeholder={'Option one\nOption two'}
+                                onChange={(options) => {
+                                  const next = [...(editing.questions || [])];
+                                  next[i] = { ...q, options };
+                                  setEditing({ ...editing, questions: next });
+                                }} />
+                              <p className="mt-0.5 text-[10px] text-gray-400">One option per line.</p>
+                            </div>
                           )}
                           <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-gray-600">
                             <input type="checkbox" checked={!!q.required} onChange={(e) => {
@@ -1053,6 +1056,32 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
     update(i, { showIf: { questionId: parentId, values: first ? [first] : [] } });
   };
 
+  // Changing a choice's options. Questions that follow one of its answers
+  // match that answer word for word, so a rename is carried over to them —
+  // otherwise fixing a typo in one option would strand every question that
+  // hangs off it. Each line remembers the last name it had, so an option
+  // cleared and retyped from scratch still counts as a rename. Nothing is
+  // dropped while typing; answers that no longer exist are let go on save.
+  // Kept against the question set it was built from: a fresh load starts over.
+  const lineNames = useRef<{ from: Question[]; names: Record<string, string[]> }>({ from: questions, names: {} });
+  const setOptions = (i: number, options: string[], raw: string[]) => {
+    const q = draft[i];
+    const known = lineNames.current.from === questions ? lineNames.current.names : {};
+    const prev = known[q.id] ?? (q.options || []);
+    const renamed = new Map<string, string>();
+    let names = raw;
+    if (prev.length === raw.length) {
+      raw.forEach((r, k) => { if (r && prev[k] && r !== prev[k]) renamed.set(prev[k], r); });
+      names = raw.map((r, k) => r || prev[k]);
+    }
+    lineNames.current = { from: questions, names: { ...known, [q.id]: names } };
+    setDraft(draft.map((x, j) => {
+      if (j === i) return { ...x, options };
+      if (x.showIf?.questionId !== q.id || !renamed.size) return x;
+      return { ...x, showIf: { ...x.showIf, values: x.showIf.values.map((v) => renamed.get(v) ?? v) } };
+    }));
+  };
+
   const toggleValue = (i: number, value: string) => {
     const rule = draft[i].showIf;
     if (!rule) return;
@@ -1090,7 +1119,15 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
     return next;
   });
 
+  const draftRaw = draft;
   const save = async () => {
+    // A condition can only wait for an answer its question still offers.
+    const draft = draftRaw.map((q) => {
+      if (!q.showIf) return q;
+      const offered = draftRaw.find((p) => p.id === q.showIf?.questionId)?.options || [];
+      return { ...q, showIf: { ...q.showIf, values: q.showIf.values.filter((v) => offered.includes(v)) } };
+    });
+    setDraft(draft);
     if (draft.some((q) => !q.label.trim())) { toast.error('Every question and heading needs wording'); return; }
     const bare = draft.find((q) => isGrid(q) && !(q.options || []).length);
     if (bare) { toast.error(`“${bare.label.slice(0, 40)}” needs at least one line to answer`); return; }
@@ -1202,10 +1239,13 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
                     ))}
                   </select>
                   {q.type === 'choice' && (
-                    <input value={(q.options || []).join(', ')} disabled={!canEdit}
-                      onChange={(e) => update(i, { options: e.target.value.split(',').map((o) => o.trim()).filter(Boolean) })}
-                      placeholder="Option one, option two"
-                      className="flex-1 rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-gray-700 disabled:bg-gray-50" />
+                    <div className="w-full">
+                      <LinesField lines={q.options || []} disabled={!canEdit} placeholder={'Option one\nOption two'}
+                        onChange={(options, raw) => setOptions(i, options, raw)} />
+                      <p className="mt-0.5 text-[10px] text-gray-400">
+                        One option per line. Renaming an option carries over to the questions that follow it.
+                      </p>
+                    </div>
                   )}
                   {q.type === 'ratings' && (
                     <label className="inline-flex items-center gap-1 text-[11px] text-gray-600">
@@ -1332,10 +1372,12 @@ function GoalQuestionsEditor({ questions, isDefault, canEdit, onSaved }: {
 
 // The lines of a per-line question, typed one to a row. Holds its own text
 // so a blank row being typed is not swallowed before it has any letters.
-function LinesField({ lines, disabled, onChange }: {
+function LinesField({ lines, disabled, onChange, placeholder }: {
   lines: string[];
   disabled: boolean;
-  onChange: (lines: string[]) => void;
+  /** The lines as kept, and every line as typed (blank ones included). */
+  onChange: (lines: string[], raw: string[]) => void;
+  placeholder?: string;
 }) {
   const [text, setText] = useState(lines.join('\n'));
   return (
@@ -1345,9 +1387,10 @@ function LinesField({ lines, disabled, onChange }: {
       disabled={disabled}
       onChange={(e) => {
         setText(e.target.value);
-        onChange(e.target.value.split('\n').map((l) => l.trim()).filter(Boolean));
+        const raw = e.target.value.split('\n').map((l) => l.trim());
+        onChange(raw.filter(Boolean), raw);
       }}
-      placeholder={'Industry certifications\nLive projects or internships\nMock interviews'}
+      placeholder={placeholder || 'Industry certifications\nLive projects or internships\nMock interviews'}
       className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs text-gray-800 disabled:bg-gray-50"
     />
   );
