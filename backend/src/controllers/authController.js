@@ -4,7 +4,7 @@ const { effectiveRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
 const crypto = require('crypto');
 const { uploadToS3, deleteFromS3 } = require('../utils/s3Upload');
-const { sendMail } = require('../utils/mailer');
+const { sendMail, renderEmail } = require('../utils/mailer');
 
 const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
 
@@ -605,14 +605,17 @@ const authController = {
           to: user.email,
           subject: 'Set a new password for the GESoM portal',
           text: `Hello ${name},\n\nSomeone asked to reset the password for your GESoM portal account. To set a new one, open this link within the next hour:\n\n${link}\n\nIf this was not you, ignore this email: your password stays as it is.\n\nGraphic Era School of Management`,
-          html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#1f2937;max-width:520px">
-  <p>Hello ${escapeHtml(name)},</p>
-  <p>Someone asked to reset the password for your GESoM portal account. To set a new one, use this button within the next hour:</p>
-  <p style="margin:28px 0"><a href="${link}" style="background:#1d4ed8;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600">Set a new password</a></p>
-  <p style="font-size:13px;color:#6b7280">Or paste this into your browser:<br>${link}</p>
-  <p style="font-size:13px;color:#6b7280">If this was not you, ignore this email: your password stays as it is.</p>
-  <p>Graphic Era School of Management</p>
-</div>`,
+          html: renderEmail({
+            preheader: 'Use this link within the next hour to choose a new password.',
+            eyebrow: 'Password reset',
+            heading: 'Set a new password',
+            paragraphs: [
+              `Hello ${name},`,
+              'We received a request to reset the password for your GESoM portal account. Choose a new one with the button below.',
+            ],
+            button: { label: 'Set a new password', href: link },
+            note: 'This link works once and expires in 1 hour. If you did not ask for this, you can ignore this email — your password will stay as it is.',
+          }),
         });
       } catch (mailErr) {
         console.error('forgotPassword mail error:', mailErr.message);
@@ -669,10 +672,6 @@ function allowResetRequest(email, ip) {
   };
   if (resetRequests.size > 5000) resetRequests.clear();
   return hit(`e:${email}`, 3, 15 * 60 * 1000) && hit(`i:${ip}`, 20, 60 * 60 * 1000);
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 module.exports = authController;

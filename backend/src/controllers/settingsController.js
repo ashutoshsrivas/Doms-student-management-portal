@@ -2,7 +2,7 @@
 // from (password-reset links and anything else that mails people).
 
 const { AppSetting } = require('../models');
-const { MAIL_KEY, encrypt, decrypt, storedMail, sendMail } = require('../utils/mailer');
+const { MAIL_KEY, encrypt, decrypt, storedMail, sendMail, renderEmail } = require('../utils/mailer');
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -88,7 +88,16 @@ module.exports = {
         to,
         subject: 'Test email from the GESoM portal',
         text: 'This is a test. If you can read it, the portal can send email — password-reset links included.',
-        html: '<p>This is a test. If you can read it, the portal can send email — password-reset links included.</p>',
+        html: renderEmail({
+          preheader: 'Your GESoM portal can send email.',
+          eyebrow: 'Email settings',
+          heading: 'It works',
+          paragraphs: [
+            `This test was sent from ${value.fromEmail} using the settings on the portal's Settings page.`,
+            'Password-reset links and other portal emails will now arrive looking like this.',
+          ],
+          note: `Sent by ${req.user.email || 'an admin'} from Admin → Settings.`,
+        }),
       }, {
         host: value.host, port: value.port, secure: value.secure,
         user: value.user, pass: decrypt(value.passwordSealed),

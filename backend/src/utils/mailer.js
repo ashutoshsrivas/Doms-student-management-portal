@@ -76,6 +76,88 @@ async function mailConfig() {
   return null;
 }
 
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// One look for every email the portal sends. Built from tables with inline
+// styles, because that is what Gmail, Outlook and phone mail apps all
+// render the same way. Light card on a soft background, one clear button.
+function renderEmail({ preheader = '', eyebrow = '', heading, paragraphs = [], button, note = '', linkFallback = true }) {
+  const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  const para = paragraphs
+    .map((p) => `<p style="margin:0 0 16px;font-family:${font};font-size:15px;line-height:24px;color:#3f3f46;">${esc(p)}</p>`)
+    .join('');
+  const cta = button ? `
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 28px;">
+                <tr>
+                  <td align="center" bgcolor="#2563eb" style="border-radius:12px;background:#2563eb;background-image:linear-gradient(135deg,#2563eb,#4f46e5);">
+                    <a href="${esc(button.href)}" target="_blank" style="display:inline-block;padding:14px 30px;font-family:${font};font-size:15px;font-weight:600;line-height:20px;color:#ffffff;text-decoration:none;border-radius:12px;">${esc(button.label)} &rarr;</a>
+                  </td>
+                </tr>
+              </table>` : '';
+  const fallback = button && linkFallback ? `
+              <p style="margin:0 0 6px;font-family:${font};font-size:12px;line-height:18px;color:#71717a;">Button not working? Copy this link into your browser:</p>
+              <p style="margin:0 0 24px;font-family:${font};font-size:12px;line-height:18px;word-break:break-all;"><a href="${esc(button.href)}" style="color:#2563eb;text-decoration:none;">${esc(button.href)}</a></p>` : '';
+  const noteBlock = note ? `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr><td style="padding:14px 16px;background:#f4f4f5;border-radius:12px;font-family:${font};font-size:13px;line-height:20px;color:#52525b;">${esc(note)}</td></tr>
+              </table>` : '';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${esc(heading)}</title>
+</head>
+<body style="margin:0;padding:0;background:#f1f5f9;-webkit-text-size-adjust:100%;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${esc(preheader)}&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f1f5f9;">
+    <tr>
+      <td align="center" style="padding:40px 16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
+          <tr>
+            <td style="padding:0 8px 20px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td width="40" height="40" align="center" valign="middle" bgcolor="#2563eb" style="width:40px;height:40px;border-radius:12px;background:#2563eb;background-image:linear-gradient(135deg,#2563eb,#4f46e5);font-family:${font};font-size:18px;font-weight:700;color:#ffffff;">G</td>
+                  <td style="padding-left:12px;font-family:${font};">
+                    <div style="font-size:15px;font-weight:700;line-height:20px;color:#18181b;">GESoM</div>
+                    <div style="font-size:12px;line-height:16px;color:#71717a;">Graphic Era School of Management</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#ffffff;border-radius:20px;border:1px solid #e4e4e7;overflow:hidden;">
+              <div style="height:4px;line-height:4px;font-size:0;background:#2563eb;background-image:linear-gradient(90deg,#2563eb,#4f46e5,#9333ea);border-radius:20px 20px 0 0;">&nbsp;</div>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding:36px 36px 32px;">
+              ${eyebrow ? `<p style="margin:0 0 10px;font-family:${font};font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#4f46e5;">${esc(eyebrow)}</p>` : ''}
+              <h1 style="margin:0 0 18px;font-family:${font};font-size:24px;line-height:32px;font-weight:700;color:#18181b;letter-spacing:-0.3px;">${esc(heading)}</h1>
+              ${para}${cta}${fallback}${noteBlock}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td align="center" style="padding:24px 16px 0;font-family:${font};font-size:12px;line-height:18px;color:#a1a1aa;">
+              Graphic Era School of Management &middot; Dehradun<br>
+              You received this because of an action on the GESoM student portal.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
 async function sendMail({ to, subject, text, html }, override) {
   const cfg = override || await mailConfig();
   if (!cfg) throw new Error('No email account is set up. An admin can add one under Settings.');
@@ -93,4 +175,4 @@ async function sendMail({ to, subject, text, html }, override) {
   return transport.sendMail({ from, to, subject, text, html });
 }
 
-module.exports = { MAIL_KEY, encrypt, decrypt, storedMail, mailConfig, sendMail };
+module.exports = { MAIL_KEY, encrypt, decrypt, storedMail, mailConfig, sendMail, renderEmail };
