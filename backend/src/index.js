@@ -26,6 +26,7 @@ const facultyGroupRoutes = require('./routes/facultyGroupRoutes');
 const eventRoutes = require('./routes/eventRoutes');
 const landingRoutes = require('./routes/landingRoutes');
 const departmentRoutes = require('./routes/departmentRoutes');
+const settingsRoutes = require('./routes/settingsRoutes');
 const classRoutes = require('./routes/classRoutes');
 const certificationRoutes = require('./routes/certificationRoutes');
 const certificationPublicRoutes = require('./routes/certificationPublicRoutes');
@@ -91,6 +92,7 @@ app.use('/api/faculty-groups', facultyGroupRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/landing', landingRoutes);
 app.use('/api/departments', departmentRoutes);
+app.use('/api/settings', settingsRoutes);
 app.use('/api/classes', classRoutes);
 app.use('/api/certifications', certificationRoutes);
 app.use('/api/verify', certificationPublicRoutes); // public, no auth

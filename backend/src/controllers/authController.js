@@ -4,6 +4,7 @@ const { effectiveRole } = require('../middleware/auth');
 const { v4: uuidv4 } = require('uuid');
 const crypto = require('crypto');
 const { uploadToS3, deleteFromS3 } = require('../utils/s3Upload');
+const { sendMail } = require('../utils/mailer');
 
 const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET;
 
@@ -568,6 +569,110 @@ const authController = {
       res.status(500).json({ message: 'Failed to reset password' });
     }
   },
+
+  // POST /api/auth/forgot-password — mail a one-time link to set a new
+  // password. Says the same thing whether or not the address has an
+  // account, so the form cannot be used to find out who is registered.
+  forgotPassword: async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const reply = () => res.json({
+      message: 'If that email has an account, a link to set a new password is on its way. It works for one hour.',
+    });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Enter the email you sign in with' });
+    }
+    // Behind the Apache proxy every request comes from 127.0.0.1, so take
+    // the visitor's address from the header the proxy adds.
+    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip;
+    if (!allowResetRequest(email, ip)) {
+      return res.status(429).json({ message: 'Too many requests. Please wait a few minutes and try again.' });
+    }
+    try {
+      const user = await User.findOne({ where: { email } });
+      if (!user || user.status !== 'ACTIVE' || !user.approvedRole) return reply();
+
+      const token = crypto.randomBytes(32).toString('hex');
+      // Only a hash is kept: someone reading the database cannot use it.
+      user.resetPasswordToken = crypto.createHash('sha256').update(token).digest('hex');
+      user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000);
+      await user.save({ hooks: false });
+
+      const origin = String(process.env.FRONTEND_ORIGIN || 'http://localhost:3000').split(',')[0].trim().replace(/\/$/, '');
+      const link = `${origin}/auth/reset-password?token=${token}`;
+      const name = [user.firstName, user.lastName].filter(Boolean).join(' ') || 'there';
+      try {
+        await sendMail({
+          to: user.email,
+          subject: 'Set a new password for the GESoM portal',
+          text: `Hello ${name},\n\nSomeone asked to reset the password for your GESoM portal account. To set a new one, open this link within the next hour:\n\n${link}\n\nIf this was not you, ignore this email: your password stays as it is.\n\nGraphic Era School of Management`,
+          html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#1f2937;max-width:520px">
+  <p>Hello ${escapeHtml(name)},</p>
+  <p>Someone asked to reset the password for your GESoM portal account. To set a new one, use this button within the next hour:</p>
+  <p style="margin:28px 0"><a href="${link}" style="background:#1d4ed8;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600">Set a new password</a></p>
+  <p style="font-size:13px;color:#6b7280">Or paste this into your browser:<br>${link}</p>
+  <p style="font-size:13px;color:#6b7280">If this was not you, ignore this email: your password stays as it is.</p>
+  <p>Graphic Era School of Management</p>
+</div>`,
+        });
+      } catch (mailErr) {
+        console.error('forgotPassword mail error:', mailErr.message);
+        return res.status(503).json({ message: 'The portal could not send email just now. Please try again later or contact the office.' });
+      }
+      return reply();
+    } catch (error) {
+      console.error('Forgot password error:', error);
+      res.status(500).json({ message: 'Something went wrong. Please try again.' });
+    }
+  },
+
+  // POST /api/auth/reset-password/confirm — set the new password from the
+  // emailed link. The link works once.
+  resetPasswordWithToken: async (req, res) => {
+    const token = String(req.body?.token || '').trim();
+    const password = String(req.body?.password || '');
+    if (!/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).json({ message: 'This link is not valid. Ask for a new one.' });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ message: 'The new password must be at least 8 characters' });
+    }
+    try {
+      const user = await User.findOne({
+        where: { resetPasswordToken: crypto.createHash('sha256').update(token).digest('hex') },
+      });
+      if (!user || !user.resetPasswordExpires || new Date(user.resetPasswordExpires) < new Date()) {
+        return res.status(400).json({ message: 'This link has expired or was already used. Ask for a new one.' });
+      }
+      user.password = password;  // hashed by the beforeUpdate hook
+      user.resetPasswordToken = null;
+      user.resetPasswordExpires = null;
+      await user.save();
+      res.json({ message: 'Your password has been changed. You can sign in now.' });
+    } catch (error) {
+      console.error('Reset with token error:', error);
+      res.status(500).json({ message: 'Failed to set the new password' });
+    }
+  },
 };
+
+// A few requests per address, and per connection, so the form cannot be
+// used to flood someone's inbox. Kept in memory: a restart clears it.
+const resetRequests = new Map();
+function allowResetRequest(email, ip) {
+  const now = Date.now();
+  const hit = (key, limit, windowMs) => {
+    const recent = (resetRequests.get(key) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= limit) { resetRequests.set(key, recent); return false; }
+    recent.push(now);
+    resetRequests.set(key, recent);
+    return true;
+  };
+  if (resetRequests.size > 5000) resetRequests.clear();
+  return hit(`e:${email}`, 3, 15 * 60 * 1000) && hit(`i:${ip}`, 20, 60 * 60 * 1000);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 module.exports = authController;

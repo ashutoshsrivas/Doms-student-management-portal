@@ -8,6 +8,8 @@ const { upload } = require('../middleware/upload');
 router.post('/signup', authController.signup);
 router.post('/login', authController.login);
 router.post('/refresh-token', authController.refreshToken);
+router.post('/forgot-password', authController.forgotPassword);
+router.post('/reset-password/confirm', authController.resetPasswordWithToken);
 
 // Protected routes
 router.get('/profile', authenticateToken, authController.getProfile);

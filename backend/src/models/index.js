@@ -3047,6 +3047,19 @@ const StudentMilestone = sequelize.define('StudentMilestone', {
 
 // One row, holding settings staff can change — currently the questions the
 // goal orb asks. Kept as JSON so adding a setting needs no migration.
+// Portal-wide settings an admin can change from the Settings page — the
+// email account outgoing mail is sent from, for one. Values are JSON; a
+// secret inside one (a mail password) is stored encrypted, never as typed.
+const AppSetting = sequelize.define('AppSetting', {
+  key: { type: DataTypes.STRING(64), primaryKey: true },
+  value: { type: DataTypes.JSON, allowNull: false, defaultValue: {} },
+  updatedBy: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'app_settings',
+  timestamps: true,
+  underscored: true,
+});
+
 const RoadmapSetting = sequelize.define('RoadmapSetting', {
   key: { type: DataTypes.STRING(64), primaryKey: true },
   value: { type: DataTypes.JSON, allowNull: false, defaultValue: {} },
@@ -3244,6 +3257,7 @@ module.exports = {
   cleanGoalAnswer,
   visibleGoalQuestions,
   RoadmapSetting,
+  AppSetting,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,

@@ -21,6 +21,7 @@ import {
   FiHelpCircle,
   FiHardDrive,
   FiLayers,
+  FiSettings,
   FiFileText,
   FiClipboard, FiMap,
 } from 'react-icons/fi';
@@ -141,6 +142,7 @@ export default function DashboardLayout({ children, title }: ProtectedRouteProps
         { name: 'Access Management', href: '/admin/access', iconKey: 'users' },
         { name: 'Landing Page', href: '/admin/landing', iconKey: 'fileText' },
         { name: 'Departments', href: '/admin/departments', iconKey: 'layers' },
+        { name: 'Settings', href: '/admin/settings', iconKey: 'settings' },
       ],
       FACULTY: [
         { name: 'Dashboard', href: '/faculty/dashboard', iconKey: 'chart' },
@@ -328,6 +330,7 @@ export default function DashboardLayout({ children, title }: ProtectedRouteProps
       award:      <FiAward className="w-4.5 h-4.5" />,
       map:        <FiMap className="w-4.5 h-4.5" />,
       layers:     <FiLayers className="w-4.5 h-4.5" />,
+      settings:   <FiSettings className="w-4.5 h-4.5" />,
     };
     return iconMap[iconKey] || <FiBarChart2 className="w-4.5 h-4.5" />;
   };
