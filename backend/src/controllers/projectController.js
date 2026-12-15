@@ -86,6 +86,8 @@ const publicProject = (p) => ({
   roles: p.roles,
   skills: p.skills,
   notes: p.notes,
+  highlighted: !!p.highlighted,
+  highlightLabel: p.highlighted ? p.highlightLabel || null : null,
 });
 const staffProject = (p) => ({
   ...publicProject(p),
@@ -94,6 +96,7 @@ const staffProject = (p) => ({
   mentorBoard: p.mentorBoard,
   maxTeams: p.maxTeams,
   sortOrder: p.sortOrder,
+  highlightLabel: p.highlightLabel || null,
 });
 const shapeRound = (r, sessionName) => ({
   id: r.id,
@@ -342,6 +345,14 @@ const projectController = {
     const b = req.body || {};
     const existing = req.params.projectId ? await ProjectItem.findByPk(req.params.projectId) : null;
     if (req.params.projectId && !existing) return fail(res, 404, 'Project not found');
+    // Just switching the highlight on or off from the list.
+    if (existing && 'highlighted' in b && Object.keys(b).every((k) => ['highlighted', 'highlightLabel'].includes(k))) {
+      await existing.update({
+        highlighted: !!b.highlighted,
+        ...('highlightLabel' in b ? { highlightLabel: text(b.highlightLabel, 60) } : {}),
+      });
+      return res.json({ project: staffProject(existing) });
+    }
     const round = await loadRound(existing ? existing.roundId : req.params.id);
     const fields = {
       code: text(b.code, 16),
@@ -357,6 +368,8 @@ const projectController = {
       facultyEmail: text(b.facultyEmail, 200),
       mentorBoard: text(b.mentorBoard, 60),
       maxTeams: int(b.maxTeams, 1, 100, null),
+      highlighted: !!b.highlighted,
+      highlightLabel: text(b.highlightLabel, 60),
     };
     if (!fields.title) return fail(res, 400, 'A project needs a title');
     if (existing) {
@@ -778,7 +791,8 @@ async function studentView(round, userId) {
       teamSize: round.teamSize,
       preferenceCount: round.preferenceCount,
     },
-    projects: projects.map(publicProject),
+    // Highlighted projects first, otherwise in the staff order.
+    projects: [...projects.filter((p) => p.highlighted), ...projects.filter((p) => !p.highlighted)].map(publicProject),
     preferences: mine.map((p) => ({ projectId: p.projectId, rank: p.rank, proposalId: p.proposalId })),
     proposals: proposals.map((p) => {
       const mineAsMember = asMember.find((m) => m.proposalId === p.id);

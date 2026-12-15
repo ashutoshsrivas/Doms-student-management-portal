@@ -3289,6 +3289,10 @@ const ProjectItem = sequelize.define('ProjectItem', {
   mentorBoard: { type: DataTypes.STRING(60), allowNull: true },
   maxTeams: { type: DataTypes.INTEGER, allowNull: true },
   sortOrder: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  // Shown to students with a badge and listed first; the label is optional
+  // (e.g. "Industry partner"), otherwise "Highlighted".
+  highlighted: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  highlightLabel: { type: DataTypes.STRING(60), allowNull: true },
 }, {
   tableName: 'project_items',
   timestamps: true,

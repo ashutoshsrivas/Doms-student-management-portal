@@ -13,6 +13,8 @@ export type Project = {
   roles: string | null;
   skills: string | null;
   notes: string | null;
+  highlighted: boolean;
+  highlightLabel: string | null;
 };
 
 export type StaffProject = Project & {

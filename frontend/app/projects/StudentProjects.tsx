@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
   FiArrowDown, FiArrowUp, FiCheck, FiChevronDown, FiChevronUp, FiClock, FiLoader, FiMail,
-  FiPlus, FiSearch, FiUserPlus, FiUsers, FiX, FiTrash2, FiLock, FiAward,
+  FiPlus, FiSearch, FiUserPlus, FiUsers, FiX, FiTrash2, FiLock, FiAward, FiStar,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import {
@@ -298,8 +298,10 @@ function Catalogue({ projects, data, busy, onAdd, onPropose }: {
   const [q, setQ] = useState('');
   const [domain, setDomain] = useState('');
   const domains = useMemo(() => [...new Set(projects.flatMap((p) => domainsOf(p.domain)))].sort(), [projects]);
+  const anyHighlighted = projects.some((p) => p.highlighted);
   const shown = projects.filter((p) => {
-    if (domain && !domainsOf(p.domain).includes(domain)) return false;
+    if (domain === '★' && !p.highlighted) return false;
+    if (domain && domain !== '★' && !domainsOf(p.domain).includes(domain)) return false;
     if (!q.trim()) return true;
     const hay = `${p.code} ${p.title} ${p.domain} ${p.problem} ${p.skills}`.toLowerCase();
     return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
@@ -317,8 +319,14 @@ function Catalogue({ projects, data, busy, onAdd, onPropose }: {
             className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-9 pr-3 text-sm focus:border-blue-400 focus:outline-none" />
         </div>
       </div>
-      {domains.length > 1 && (
+      {(domains.length > 1 || anyHighlighted) && (
         <div className="flex flex-wrap gap-2">
+          {anyHighlighted && (
+            <button type="button" onClick={() => setDomain(domain === '★' ? '' : '★')}
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${domain === '★' ? 'bg-amber-500 text-white' : 'border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'}`}>
+              <FiStar className="h-3 w-3" /> Highlighted
+            </button>
+          )}
           {['', ...domains].map((d) => (
             <button key={d || 'all'} type="button" onClick={() => setDomain(d)}
               className={`rounded-full px-3 py-1 text-xs font-semibold ${domain === d ? 'bg-gray-900 text-white' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}>
@@ -352,9 +360,14 @@ function ProjectCard({ project, data, busy, onAdd, onPropose }: {
     ['Notes', project.notes],
   ];
   return (
-    <article className={`flex flex-col rounded-2xl border bg-white p-5 ${pref ? 'border-blue-300 ring-1 ring-blue-100' : 'border-gray-200'}`}>
+    <article className={`flex flex-col rounded-2xl border p-5 ${pref ? 'border-blue-300 bg-white ring-1 ring-blue-100' : project.highlighted ? 'border-amber-300 bg-gradient-to-br from-amber-50/80 to-white ring-1 ring-amber-100' : 'border-gray-200 bg-white'}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="rounded-md bg-gray-900 px-1.5 py-0.5 text-[11px] font-bold text-white">{project.code}</span>
+        {project.highlighted && (
+          <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-white">
+            <FiStar className="h-3 w-3" /> {project.highlightLabel || 'Highlighted'}
+          </span>
+        )}
         {domainsOf(project.domain).slice(0, 3).map((d) => (
           <span key={d} className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">{d}</span>
         ))}

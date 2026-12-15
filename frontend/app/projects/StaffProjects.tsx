@@ -9,7 +9,7 @@ import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import {
   FiPlus, FiLoader, FiUpload, FiEdit2, FiTrash2, FiDownload, FiPlay, FiLock, FiUnlock, FiSend,
-  FiEyeOff, FiSearch, FiUsers, FiSettings, FiX, FiShuffle, FiChevronDown, FiChevronUp,
+  FiEyeOff, FiSearch, FiUsers, FiSettings, FiX, FiShuffle, FiChevronDown, FiChevronUp, FiStar,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import {
@@ -349,7 +349,7 @@ function parseSheet(file: File): Promise<Record<string, string>[]> {
   });
 }
 
-const EMPTY_PROJECT = { title: '', domain: '', problem: '', expectedOutput: '', industryPartner: '', roles: '', skills: '', notes: '', facultyName: '', facultyEmail: '', mentorBoard: '', maxTeams: '' };
+const EMPTY_PROJECT = { title: '', domain: '', problem: '', expectedOutput: '', industryPartner: '', roles: '', skills: '', notes: '', facultyName: '', facultyEmail: '', mentorBoard: '', maxTeams: '', highlightLabel: '' };
 
 function ProjectsTab({ data, reload, onCountChanged }: { data: ManageData; reload: () => Promise<void>; onCountChanged: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -412,15 +412,24 @@ function ProjectRow({ project: p, roundId, reload, onCountChanged }: { project: 
       toast.error(errorOf(e, 'Could not remove'));
     }
   };
+  const toggleHighlight = async () => {
+    try {
+      await apiClient.patch(`/projects/items/${p.id}`, { highlighted: !p.highlighted });
+      toast.success(p.highlighted ? 'No longer highlighted' : 'Highlighted for students');
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not change the highlight'));
+    }
+  };
   if (edit) return <ProjectEditor roundId={roundId} project={p} onClose={() => setEdit(false)} onSaved={async () => { setEdit(false); await reload(); }} />;
   return (
-    <div className="rounded-xl border border-gray-200 bg-white">
+    <div className={`rounded-xl border bg-white ${p.highlighted ? 'border-amber-300 ring-1 ring-amber-100' : 'border-gray-200'}`}>
       <div className="flex items-start gap-3 p-4">
         <span className="mt-0.5 rounded-md bg-gray-900 px-1.5 py-0.5 text-[11px] font-bold text-white">{p.code}</span>
         <button type="button" onClick={() => setOpen(!open)} className="min-w-0 flex-1 text-left">
           <p className="font-semibold text-gray-900">{p.title}</p>
           <p className="mt-0.5 text-xs text-gray-500">
-            {[p.domain, p.facultyName, p.mentorBoard && `Board ${p.mentorBoard}`, p.maxTeams && `max ${p.maxTeams} teams`].filter(Boolean).join(' · ')}
+            {[p.highlighted && `★ ${p.highlightLabel || 'Highlighted'}`, p.domain, p.facultyName, p.mentorBoard && `Board ${p.mentorBoard}`, p.maxTeams && `max ${p.maxTeams} teams`].filter(Boolean).join(' · ')}
           </p>
         </button>
         <div className="hidden flex-none gap-1 text-center sm:flex" title="Students who chose it 1st / 2nd / 3rd">
@@ -432,6 +441,10 @@ function ProjectRow({ project: p, roundId, reload, onCountChanged }: { project: 
           ))}
         </div>
         <div className="flex flex-none gap-1">
+          <button type="button" aria-label={p.highlighted ? 'Remove highlight' : 'Highlight for students'} title={p.highlighted ? 'Remove highlight' : 'Highlight for students'}
+            onClick={toggleHighlight} className={`rounded-lg p-2 hover:bg-amber-50 ${p.highlighted ? 'text-amber-500' : 'text-gray-400'}`}>
+            <FiStar className={`h-4 w-4 ${p.highlighted ? 'fill-current' : ''}`} />
+          </button>
           <button type="button" aria-label="Edit" onClick={() => setEdit(true)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><FiEdit2 className="h-4 w-4" /></button>
           <button type="button" aria-label="Remove" onClick={remove} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><FiTrash2 className="h-4 w-4" /></button>
           <button type="button" aria-label="Details" onClick={() => setOpen(!open)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100">{open ? <FiChevronUp /> : <FiChevronDown />}</button>
@@ -456,12 +469,13 @@ function ProjectEditor({ roundId, project, onClose, onSaved }: { roundId: string
     for (const k of Object.keys(EMPTY_PROJECT)) out[k] = String((project as unknown as Record<string, unknown>)[k] ?? '');
     return out;
   });
+  const [highlighted, setHighlighted] = useState(!!project?.highlighted);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      if (project) await apiClient.patch(`/projects/items/${project.id}`, { ...f, code: project.code });
-      else await apiClient.post(`/projects/rounds/${roundId}/projects`, f);
+      if (project) await apiClient.patch(`/projects/items/${project.id}`, { ...f, highlighted, code: project.code });
+      else await apiClient.post(`/projects/rounds/${roundId}/projects`, { ...f, highlighted });
       toast.success('Saved');
       onSaved();
     } catch (e) {
@@ -495,6 +509,16 @@ function ProjectEditor({ roundId, project, onClose, onSaved }: { roundId: string
         {input('roles', 'Role of each member', true)}
         {input('notes', 'Notes for students', true)}
         {input('industryPartner', 'Industry partner')}
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 sm:col-span-2">
+          <label className="inline-flex items-center gap-2 text-sm font-semibold text-gray-800">
+            <input type="checkbox" checked={highlighted} onChange={(e) => setHighlighted(e.target.checked)} className="h-4 w-4 accent-amber-500" />
+            <FiStar className="h-4 w-4 text-amber-500" /> Highlight for students
+          </label>
+          <input className={`${field} max-w-xs`} value={f.highlightLabel} disabled={!highlighted} maxLength={60}
+            placeholder="Badge text, e.g. Industry partner (optional)"
+            onChange={(e) => setF({ ...f, highlightLabel: e.target.value })} />
+          <span className="text-xs text-gray-500">Highlighted projects get a badge and are listed first.</span>
+        </div>
         <div className="rounded-xl bg-gray-50 p-3 sm:col-span-2">
           <p className="mb-2 text-xs font-semibold text-gray-500">Staff only — never shown to students</p>
           <div className="grid gap-3 sm:grid-cols-3">

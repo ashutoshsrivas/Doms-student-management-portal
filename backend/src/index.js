@@ -718,6 +718,25 @@ async function start() {
       }
     }
 
+    // Projects: staff can highlight a project for students.
+    for (const col of [
+      { name: 'highlighted', ddl: 'TINYINT(1) NOT NULL DEFAULT 0' },
+      { name: 'highlight_label', ddl: 'VARCHAR(60) NULL' },
+    ]) {
+      try {
+        await sequelize.query(`ALTER TABLE project_items ADD COLUMN ${col.name} ${col.ddl}`);
+        console.log(`Added ${col.name} column to project_items`);
+      } catch (error) {
+        if (error.message && error.message.includes('Duplicate column')) {
+          // already there
+        } else if (error.message && error.message.includes("doesn't exist")) {
+          // fresh install — sync already created it
+        } else {
+          console.error(`Error adding ${col.name} to project_items:`, error.message);
+        }
+      }
+    }
+
     // Bootstrap default admin user
     // Carry NOCs uploaded through the old SIP-form upload over to the
     // standalone student_nocs table (sync() created it). Idempotent and
