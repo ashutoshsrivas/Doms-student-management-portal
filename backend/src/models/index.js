@@ -3244,6 +3244,146 @@ FormResponse.belongsTo(Form, { foreignKey: 'formId', as: 'Form', constraints: fa
 FormResponse.belongsTo(User, { foreignKey: 'userId', as: 'Respondent', constraints: false });
 
 
+// ─── Projects: staff list projects for a session, students pick three
+// preferences (alone, or by proposing a team classmates accept), then staff
+// match everyone into teams. One "round" per session per project term.
+const ProjectRound = sequelize.define('ProjectRound', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  academicSessionId: { type: DataTypes.UUID, allowNull: false },
+  title: { type: DataTypes.STRING(200), allowNull: false },
+  instructions: { type: DataTypes.TEXT, allowNull: true },
+  // DRAFT (staff only) → OPEN (students choose) → CLOSED (matching) → PUBLISHED (teams shown)
+  status: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'DRAFT' },
+  teamSize: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 5 },
+  minTeamSize: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 3 },
+  preferenceCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 3 },
+  // How many teams one project may take; empty = worked out from head count.
+  teamsPerProject: { type: DataTypes.INTEGER, allowNull: true },
+  closesAt: { type: DataTypes.DATE, allowNull: true },
+  matchedAt: { type: DataTypes.DATE, allowNull: true },
+  matchSummary: { type: DataTypes.JSON, allowNull: true },
+  publishedAt: { type: DataTypes.DATE, allowNull: true },
+  createdBy: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_rounds',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['academic_session_id'] }],
+});
+
+// Faculty name, email and mentor board are for staff only — never sent to students.
+const ProjectItem = sequelize.define('ProjectItem', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  code: { type: DataTypes.STRING(16), allowNull: true },
+  title: { type: DataTypes.STRING(500), allowNull: false },
+  domain: { type: DataTypes.STRING(120), allowNull: true },
+  problem: { type: DataTypes.TEXT, allowNull: true },
+  expectedOutput: { type: DataTypes.TEXT, allowNull: true },
+  industryPartner: { type: DataTypes.TEXT, allowNull: true },
+  roles: { type: DataTypes.TEXT, allowNull: true },
+  skills: { type: DataTypes.TEXT, allowNull: true },
+  notes: { type: DataTypes.TEXT, allowNull: true },
+  facultyName: { type: DataTypes.STRING(200), allowNull: true },
+  facultyEmail: { type: DataTypes.STRING(200), allowNull: true },
+  mentorBoard: { type: DataTypes.STRING(60), allowNull: true },
+  maxTeams: { type: DataTypes.INTEGER, allowNull: true },
+  sortOrder: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+}, {
+  tableName: 'project_items',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['round_id'] }],
+});
+
+// A student's ranked choice. proposalId is set when the choice came from a
+// team proposal (theirs, or one they accepted).
+const ProjectPreference = sequelize.define('ProjectPreference', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  projectId: { type: DataTypes.UUID, allowNull: false },
+  rank: { type: DataTypes.INTEGER, allowNull: false },
+  proposalId: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_preferences',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, fields: ['round_id', 'user_id', 'project_id'] },
+    { fields: ['project_id'] },
+  ],
+});
+
+const ProjectProposal = sequelize.define('ProjectProposal', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  projectId: { type: DataTypes.UUID, allowNull: false },
+  proposerId: { type: DataTypes.UUID, allowNull: false },
+  status: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'ACTIVE' }, // ACTIVE | WITHDRAWN
+}, {
+  tableName: 'project_proposals',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['round_id'] }],
+});
+
+// Everyone invited to a proposal other than the proposer.
+const ProjectProposalMember = sequelize.define('ProjectProposalMember', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  proposalId: { type: DataTypes.UUID, allowNull: false },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  // INVITED | ACCEPTED | DECLINED | LEFT | CANCELLED
+  status: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'INVITED' },
+  respondedAt: { type: DataTypes.DATE, allowNull: true },
+}, {
+  tableName: 'project_proposal_members',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, fields: ['proposal_id', 'user_id'] },
+    { fields: ['round_id', 'user_id'] },
+  ],
+});
+
+const ProjectTeam = sequelize.define('ProjectTeam', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  projectId: { type: DataTypes.UUID, allowNull: false },
+  number: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },
+  // MATCHED (from preferences) | NON_RESPONDER | MANUAL
+  kind: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'MATCHED' },
+}, {
+  tableName: 'project_teams',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['round_id'] }],
+});
+
+const ProjectTeamMember = sequelize.define('ProjectTeamMember', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  teamId: { type: DataTypes.UUID, allowNull: false },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  // Which of the student's preferences this is (1–3); 0 = none of them.
+  matchedRank: { type: DataTypes.INTEGER, allowNull: true },
+  proposalId: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_team_members',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, fields: ['round_id', 'user_id'] },
+    { fields: ['team_id'] },
+  ],
+});
+
+ProjectItem.belongsTo(ProjectRound, { foreignKey: 'roundId', constraints: false });
+ProjectProposal.hasMany(ProjectProposalMember, { foreignKey: 'proposalId', as: 'Members', constraints: false });
+ProjectTeam.hasMany(ProjectTeamMember, { foreignKey: 'teamId', as: 'Members', constraints: false });
+
+
 module.exports = {
   FORM_FIELD_TYPES,
   FORM_THEMES,
@@ -3258,6 +3398,13 @@ module.exports = {
   visibleGoalQuestions,
   RoadmapSetting,
   AppSetting,
+  ProjectRound,
+  ProjectItem,
+  ProjectPreference,
+  ProjectProposal,
+  ProjectProposalMember,
+  ProjectTeam,
+  ProjectTeamMember,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,

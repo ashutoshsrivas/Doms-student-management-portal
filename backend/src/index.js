@@ -41,6 +41,7 @@ const socialMediaRoutes = require('./routes/socialMediaRoutes');
 const examRoutes = require('./routes/examRoutes');
 const roadmapRoutes = require('./routes/roadmapRoutes');
 const formRoutes = require('./routes/formRoutes');
+const projectRoutes = require('./routes/projectRoutes');
 const formPublicRoutes = require('./routes/formPublicRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
@@ -107,6 +108,7 @@ app.use('/api/social-media', socialMediaRoutes);
 app.use('/api/exams', examRoutes);
 app.use('/api/roadmap', roadmapRoutes);
 app.use('/api/forms', formRoutes);
+app.use('/api/projects', projectRoutes);
 app.use('/api/f', formPublicRoutes); // public, no auth — the form-filling endpoints
 
 // Health check

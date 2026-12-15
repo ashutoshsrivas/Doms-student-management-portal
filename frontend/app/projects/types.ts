@@ -1,0 +1,149 @@
+// Shapes shared by the student and staff project screens.
+
+export type RoundStatus = 'DRAFT' | 'OPEN' | 'CLOSED' | 'PUBLISHED';
+
+export type Project = {
+  id: string;
+  code: string | null;
+  title: string;
+  domain: string | null;
+  problem: string | null;
+  expectedOutput: string | null;
+  industryPartner: string | null;
+  roles: string | null;
+  skills: string | null;
+  notes: string | null;
+};
+
+export type StaffProject = Project & {
+  facultyName: string | null;
+  facultyEmail: string | null;
+  mentorBoard: string | null;
+  maxTeams: number | null;
+  sortOrder: number;
+  demand: { 1: number; 2: number; 3: number; total: number };
+};
+
+export type Preference = { projectId: string; rank: number; proposalId: string | null };
+
+export type Person = { id: string; name: string; registrationNumber: string; email?: string };
+
+export type MemberStatus = 'INVITED' | 'ACCEPTED' | 'DECLINED' | 'LEFT' | 'CANCELLED';
+
+export type StudentProposal = {
+  id: string;
+  projectId: string;
+  isProposer: boolean;
+  myStatus: 'PROPOSER' | MemberStatus;
+  proposer: Person;
+  members: (Person & { status: MemberStatus })[];
+};
+
+export type StudentRound = {
+  round: {
+    id: string;
+    title: string;
+    instructions: string | null;
+    sessionName: string;
+    status: RoundStatus;
+    isOpen: boolean;
+    closesAt: string | null;
+    teamSize: number;
+    preferenceCount: number;
+  };
+  projects: Project[];
+  preferences: Preference[];
+  proposals: StudentProposal[];
+  team: { number: number; projectId: string; members: Person[] } | null;
+};
+
+export type MatchSummary = {
+  students: number;
+  responders: number;
+  nonResponders: number;
+  placed: number;
+  teams: number;
+  teamSizes: Record<string, number>;
+  byRank: { 1: number; 2: number; 3: number; other: number };
+  proposals: number;
+  proposalsIntact: number;
+  teamSize: number;
+  minTeamSize: number;
+  teamsPerProject: number;
+  overCapacity: { projectId: string; over: number }[];
+};
+
+export type StaffRound = {
+  id: string;
+  academicSessionId: string;
+  sessionName: string;
+  title: string;
+  instructions: string | null;
+  status: RoundStatus;
+  teamSize: number;
+  minTeamSize: number;
+  preferenceCount: number;
+  teamsPerProject: number | null;
+  closesAt: string | null;
+  matchedAt: string | null;
+  matchSummary: MatchSummary | null;
+  publishedAt: string | null;
+  isOpen: boolean;
+  projectCount?: number;
+};
+
+export type CohortStudent = {
+  id: string;
+  name: string;
+  email: string;
+  registrationNumber: string;
+  section: string;
+  withdrawn?: boolean;
+  preferences?: Preference[];
+};
+
+export type Team = {
+  id: string;
+  projectId: string;
+  number: number;
+  kind: 'MATCHED' | 'NON_RESPONDER' | 'MANUAL';
+  members: { userId: string; matchedRank: number | null; proposalId: string | null }[];
+};
+
+export type ManageData = {
+  round: StaffRound;
+  projects: StaffProject[];
+  students: (CohortStudent & { preferences: Preference[] })[];
+  people: Record<string, CohortStudent>;
+  proposals: { id: string; projectId: string; proposerId: string; createdAt: string; members: { userId: string; status: MemberStatus }[] }[];
+  teams: Team[];
+};
+
+export const STATUS_LABEL: Record<RoundStatus, string> = {
+  DRAFT: 'Draft',
+  OPEN: 'Open to students',
+  CLOSED: 'Closed — making teams',
+  PUBLISHED: 'Teams published',
+};
+
+export const STATUS_TONE: Record<RoundStatus, string> = {
+  DRAFT: 'bg-gray-100 text-gray-700',
+  OPEN: 'bg-emerald-50 text-emerald-700',
+  CLOSED: 'bg-amber-50 text-amber-700',
+  PUBLISHED: 'bg-blue-50 text-blue-700',
+};
+
+export const ordinal = (n: number) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
+
+// "Finance; Analytics & IT" → ["Finance", "Analytics & IT"]
+export const domainsOf = (d: string | null) =>
+  (d || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+
+export const errorOf = (e: unknown, fallback: string) =>
+  (e as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback;
+
+export const fmtDateTime = (iso: string | null) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+};
