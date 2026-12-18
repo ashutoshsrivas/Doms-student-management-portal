@@ -28,6 +28,7 @@ router.post('/rounds/:id/projects/import', ctrl.importProjects);
 router.post('/rounds/:id/projects/mode', ctrl.setBoardMode);
 router.post('/rounds/:id/selections', ctrl.selectStudent);
 router.post('/rounds/:id/selections/remove', ctrl.unselectStudent);
+router.post('/rounds/:id/rejections', ctrl.rejectApplicant);
 router.patch('/items/:projectId', ctrl.saveProject);
 router.delete('/items/:projectId', ctrl.deleteProject);
 router.post('/rounds/:id/match', ctrl.runMatching);

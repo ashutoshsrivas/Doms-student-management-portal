@@ -765,6 +765,51 @@ function SelectionsTab({ data, reload }: { data: ManageData; reload: () => Promi
       setBusy(false);
     }
   };
+  const reject = async (projectId: string, userId: string, undo = false) => {
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.post(`/projects/rounds/${round.id}/rejections`, { projectId, userId, undo });
+      toast.success(r.message);
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not change it'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // One row per student per selection project: selected, rejected or still
+  // pending, plus anyone selected who did not apply.
+  const exportExcel = () => {
+    const rejected = new Set(data.rejections.map((x) => `${x.projectId}:${x.userId}`));
+    const rows: Record<string, string>[] = [];
+    const order = { Selected: 0, Pending: 1, Rejected: 2 } as const;
+    for (const p of selProjects) {
+      const ids = new Set([
+        ...data.students.filter((s) => s.preferences.some((x) => x.projectId === p.id)).map((s) => s.id),
+        ...data.selections.filter((x) => x.projectId === p.id).map((x) => x.userId),
+      ]);
+      const list = [...ids].map((id) => {
+        const s = data.people[id];
+        const pref = data.students.find((st) => st.id === id)?.preferences.find((x) => x.projectId === p.id);
+        const status: keyof typeof order = selectedFor.get(id) === p.id ? 'Selected' : rejected.has(`${p.id}:${id}`) ? 'Rejected' : 'Pending';
+        const other = selectedFor.get(id) && selectedFor.get(id) !== p.id ? code.get(selectedFor.get(id)!)?.code || '' : '';
+        return { status, rank: pref?.rank ?? 99, row: {
+          'Project code': p.code || '', Project: p.title, Faculty: p.facultyName || '', 'Mentor board': p.mentorBoard || '',
+          Status: status, Student: s?.name || '', 'Registration no': s?.registrationNumber || '', Section: s?.section || '', Email: s?.email || '',
+          Applied: pref ? `${ordinal(pref.rank)} choice` : 'Did not apply', 'Selected for another project': other,
+        } };
+      }).sort((a, b) => order[a.status] - order[b.status] || a.rank - b.rank || a.row.Student.localeCompare(b.row.Student));
+      rows.push(...list.map((x) => x.row));
+    }
+    if (!rows.length) return toast.error('Nothing to export yet');
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'All');
+    for (const st of ['Selected', 'Rejected', 'Pending'] as const) {
+      const part = rows.filter((r) => r.Status === st);
+      if (part.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(part), st);
+    }
+    XLSX.writeFile(wb, `${round.title} - selections.xlsx`);
+  };
   // Before teams exist a removed student simply joins the matching later;
   // after, they must be put into a team.
   const askRemove = (userId: string, projectId: string) => {
@@ -774,14 +819,18 @@ function SelectionsTab({ data, reload }: { data: ManageData; reload: () => Promi
 
   return (
     <section className="space-y-4">
+      <div className="flex justify-end">
+        <button type="button" className={ghost} onClick={exportExcel}><FiDownload className="h-4 w-4" /> Export Excel</button>
+      </div>
       <p className="rounded-xl bg-violet-50 px-4 py-3 text-sm text-violet-900">
-        Pick students for each project on merit. Selected students are left out of team matching; applicants you do not pick are put in teams
+        Pick students for each project on merit, or reject them. Rejections are for your records only; students are not told. Selected students are left out of team matching; applicants you do not pick are put in teams
         using their other choices{data.teams.length ? '' : ' when you make teams'}.
         {!editable && ' Unpublish to change selections.'}
       </p>
       {selProjects.map((p) => (
         <SelectionProject key={p.id} project={p} data={data} busy={busy || !editable} selectedFor={selectedFor} code={code}
-          onSelect={(userId) => select(p.id, userId)} onRemove={(userId) => askRemove(userId, p.id)} />
+          onSelect={(userId) => select(p.id, userId)} onRemove={(userId) => askRemove(userId, p.id)}
+          onReject={(userId, undo) => reject(p.id, userId, undo)} />
       ))}
       {removing && (
         <RemoveDialog data={data} userId={removing.userId} busy={busy}
@@ -791,17 +840,21 @@ function SelectionsTab({ data, reload }: { data: ManageData; reload: () => Promi
   );
 }
 
-function SelectionProject({ project: p, data, busy, selectedFor, code, onSelect, onRemove }: {
+function SelectionProject({ project: p, data, busy, selectedFor, code, onSelect, onRemove, onReject }: {
   project: StaffProject; data: ManageData; busy: boolean; selectedFor: Map<string, string>; code: Map<string, StaffProject>;
-  onSelect: (userId: string) => void; onRemove: (userId: string) => void;
+  onSelect: (userId: string) => void; onRemove: (userId: string) => void; onReject: (userId: string, undo?: boolean) => void;
 }) {
   const [open, setOpen] = useState(true);
+  const [showRejected, setShowRejected] = useState(false);
   const [q, setQ] = useState('');
   const chosen = data.selections.filter((x) => x.projectId === p.id).map((x) => x.userId);
-  const applicants = data.students
+  const rejectedIds = new Set(data.rejections.filter((x) => x.projectId === p.id).map((x) => x.userId));
+  const allApplicants = data.students
     .map((s) => ({ s, pref: s.preferences.find((x) => x.projectId === p.id) }))
     .filter(({ s, pref }) => pref && !chosen.includes(s.id))
     .sort((a, b) => (a.pref!.rank - b.pref!.rank) || a.s.name.localeCompare(b.s.name));
+  const applicants = allApplicants.filter(({ s }) => !rejectedIds.has(s.id));
+  const rejected = allApplicants.filter(({ s }) => rejectedIds.has(s.id));
   const full = !!p.seats && chosen.length >= p.seats;
   const others = q.trim().length >= 2
     ? data.students.filter((s) => !chosen.includes(s.id) && !s.preferences.some((x) => x.projectId === p.id)
@@ -817,7 +870,7 @@ function SelectionProject({ project: p, data, busy, selectedFor, code, onSelect,
           <span className="block text-xs text-gray-500">{[p.facultyName, p.mentorBoard && `Board ${p.mentorBoard}`].filter(Boolean).join(' · ')}</span>
         </span>
         <span className={`flex-none rounded-full px-2.5 py-1 text-xs font-bold ${full ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-700'}`}>
-          {chosen.length}{p.seats ? ` / ${p.seats}` : ''} selected · {applicants.length + chosen.filter((id) => data.students.find((s) => s.id === id)?.preferences.some((x) => x.projectId === p.id)).length} applied
+          {chosen.length}{p.seats ? ` / ${p.seats}` : ''} selected{rejected.length ? ` · ${rejected.length} rejected` : ''} · {allApplicants.length + chosen.filter((id) => data.students.find((s) => s.id === id)?.preferences.some((x) => x.projectId === p.id)).length} applied
         </span>
         {open ? <FiChevronUp className="mt-1 flex-none text-gray-400" /> : <FiChevronDown className="mt-1 flex-none text-gray-400" />}
       </button>
@@ -837,7 +890,7 @@ function SelectionProject({ project: p, data, busy, selectedFor, code, onSelect,
             </ul>
           </div>
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Applicants</h4>
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Applicants{applicants.length ? ` (${applicants.length})` : ''}</h4>
             <ul className="mt-2 max-h-80 space-y-1.5 overflow-y-auto">
               {applicants.map(({ s, pref }) => {
                 const elsewhere = selectedFor.get(s.id);
@@ -847,13 +900,35 @@ function SelectionProject({ project: p, data, busy, selectedFor, code, onSelect,
                       <span className="ml-1.5 text-xs text-gray-500">{s.registrationNumber}{s.section ? ` · ${s.section}` : ''}</span></span>
                     <span className="flex-none rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600">{ordinal(pref!.rank)}</span>
                     {elsewhere && <span className="flex-none text-[11px] text-amber-600">on {code.get(elsewhere)?.code}</span>}
+                    <button type="button" disabled={busy} onClick={() => onReject(s.id)}
+                      className="flex-none rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40">Reject</button>
                     <button type="button" disabled={busy || full} onClick={() => onSelect(s.id)}
                       className="flex-none rounded-lg bg-violet-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-40">Select</button>
                   </li>
                 );
               })}
-              {!applicants.length && <li className="text-sm text-gray-400">No other applicants</li>}
+              {!applicants.length && <li className="text-sm text-gray-400">{rejected.length ? 'No applicants left to decide on' : 'No other applicants'}</li>}
             </ul>
+            {rejected.length > 0 && (
+              <div className="mt-3">
+                <button type="button" onClick={() => setShowRejected(!showRejected)} className="flex items-center gap-1 text-xs font-semibold text-gray-500 hover:text-gray-700">
+                  {showRejected ? <FiChevronUp /> : <FiChevronDown />} Rejected ({rejected.length})
+                </button>
+                {showRejected && (
+                  <ul className="mt-1.5 space-y-1.5">
+                    {rejected.map(({ s, pref }) => (
+                      <li key={s.id} className="flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-1.5 text-sm text-gray-500">
+                        <span className="min-w-0 flex-1 truncate line-through decoration-gray-300">{s.name}
+                          <span className="ml-1.5 text-xs no-underline">{s.registrationNumber}</span></span>
+                        <span className="flex-none text-[11px]">{ordinal(pref!.rank)}</span>
+                        <button type="button" disabled={busy} onClick={() => onReject(s.id, true)}
+                          className="flex-none rounded-lg px-2 py-0.5 text-xs font-semibold text-gray-600 hover:bg-gray-200 disabled:opacity-40">Undo</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <div className="relative mt-3">
               <FiSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add a student who did not apply" className={`${field} pl-9`} disabled={busy || full} />

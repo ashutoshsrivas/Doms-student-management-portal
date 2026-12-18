@@ -128,6 +128,7 @@ export type ManageData = {
   proposals: { id: string; projectId: string; proposerId: string; createdAt: string; members: { userId: string; status: MemberStatus }[] }[];
   teams: Team[];
   selections: { projectId: string; userId: string; createdAt: string }[];
+  rejections: { projectId: string; userId: string }[];
 };
 
 export const STATUS_LABEL: Record<RoundStatus, string> = {

@@ -9,6 +9,7 @@ const {
   ProjectTeam,
   ProjectTeamMember,
   ProjectSelection,
+  ProjectRejection,
   AcademicSession,
   StudentSession,
   SessionSection,
@@ -345,6 +346,7 @@ const projectController = {
     const teams = await ProjectTeam.findAll({ where: { roundId: round.id }, order: [['number', 'ASC']] });
     const teamMembers = await ProjectTeamMember.findAll({ where: { roundId: round.id } });
     const selections = await ProjectSelection.findAll({ where: { roundId: round.id }, order: [['createdAt', 'ASC']] });
+    const rejections = await ProjectRejection.findAll({ where: { roundId: round.id } });
 
     // People outside the cohort (withdrawn since) can still appear in old
     // choices; name them too so nothing shows as a bare id.
@@ -379,6 +381,7 @@ const projectController = {
         members: members.filter((m) => m.proposalId === p.id).map((m) => ({ userId: m.userId, status: m.status })),
       })),
       selections: selections.map((x) => ({ projectId: x.projectId, userId: x.userId, createdAt: x.createdAt })),
+      rejections: rejections.map((x) => ({ projectId: x.projectId, userId: x.userId })),
       teams: teams.map((t) => ({
         id: t.id,
         projectId: t.projectId,
@@ -548,6 +551,7 @@ const projectController = {
       } else {
         await ProjectSelection.create({ roundId: round.id, projectId: project.id, userId, selectedBy: req.user.id }, { transaction: t });
       }
+      await ProjectRejection.destroy({ where: { projectId: project.id, userId }, transaction: t });
       const membership = await ProjectTeamMember.findOne({ where: { roundId: round.id, userId }, transaction: t });
       if (membership) {
         const team = await ProjectTeam.findByPk(membership.teamId, { transaction: t });
@@ -556,6 +560,26 @@ const projectController = {
       }
     });
     res.json({ message: `Selected${notes.length ? ` (${notes.join('; ')})` : ''}` });
+  }),
+
+  // Turn an applicant down for a selection project (or undo that). Staff
+  // only — students are not told; they are teamed like anyone not selected.
+  rejectApplicant: handle('rejectApplicant', async (req, res) => {
+    if (!canManage(req.user)) return fail(res, 403, 'Not authorized');
+    const round = await loadRound(req.params.id);
+    if (!['OPEN', 'CLOSED'].includes(round.status)) return fail(res, 400, 'Unpublish to change selections');
+    const project = await ProjectItem.findOne({ where: { id: req.body?.projectId, roundId: round.id } });
+    if (!isSelection(project)) return fail(res, 400, 'That project is not a selection project');
+    const userId = String(req.body?.userId || '');
+    if (req.body?.undo) {
+      await ProjectRejection.destroy({ where: { projectId: project.id, userId } });
+      return res.json({ message: 'Back in the applicants' });
+    }
+    if (await ProjectSelection.count({ where: { projectId: project.id, userId } })) return fail(res, 400, 'This student is selected — remove them from the list first');
+    const students = await cohort(round.academicSessionId);
+    if (!students.some((s) => s.id === userId)) return fail(res, 400, 'That student is not in this session');
+    await ProjectRejection.findOrCreate({ where: { projectId: project.id, userId }, defaults: { roundId: round.id, rejectedBy: req.user.id } });
+    res.json({ message: `Rejected for ${project.code}` });
   }),
 
   // Taking a student off a selection list. Once teams exist they must go
@@ -595,6 +619,7 @@ const projectController = {
       + await ProjectProposal.count({ where: { projectId: project.id, status: 'ACTIVE' } })
       + await ProjectSelection.count({ where: { projectId: project.id } });
     if (used) return fail(res, 400, 'Students have already chosen this project, so it cannot be removed');
+    await ProjectRejection.destroy({ where: { projectId: project.id } });
     await project.destroy();
     res.json({ message: 'Project removed' });
   }),

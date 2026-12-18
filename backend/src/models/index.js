@@ -3407,6 +3407,24 @@ const ProjectSelection = sequelize.define('ProjectSelection', {
   ],
 });
 
+// Applicants staff have turned down for a selection project. Staff only;
+// a student can be rejected on one project and selected on another.
+const ProjectRejection = sequelize.define('ProjectRejection', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  projectId: { type: DataTypes.UUID, allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  rejectedBy: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_rejections',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, fields: ['project_id', 'user_id'] },
+    { fields: ['round_id'] },
+  ],
+});
+
 ProjectItem.belongsTo(ProjectRound, { foreignKey: 'roundId', constraints: false });
 ProjectProposal.hasMany(ProjectProposalMember, { foreignKey: 'proposalId', as: 'Members', constraints: false });
 ProjectTeam.hasMany(ProjectTeamMember, { foreignKey: 'teamId', as: 'Members', constraints: false });
@@ -3434,6 +3452,7 @@ module.exports = {
   ProjectTeam,
   ProjectTeamMember,
   ProjectSelection,
+  ProjectRejection,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,
