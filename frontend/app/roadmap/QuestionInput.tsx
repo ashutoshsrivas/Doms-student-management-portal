@@ -6,7 +6,7 @@
 // answer the same way.
 
 import { useState } from 'react';
-import { AnswerValue, ColumnKind, Question, cellKey, fmtCell, fmtMonth, lineOptional } from './types';
+import { AnswerValue, ColumnKind, Question, cellKey, fmtCell, fmtMonth, hasAnswer, isHeading, lineOptional, visibleQuestions } from './types';
 
 const asObject = (value: AnswerValue | undefined): Record<string, string> =>
   value && typeof value === 'object' ? value : {};
@@ -241,7 +241,7 @@ export function AnswerView({ question, value, muted }: {
   value: AnswerValue | undefined;
   muted?: boolean;
 }) {
-  const tone = muted ? 'text-gray-600' : 'text-gray-800';
+  const tone = muted ? 'text-gray-600' : 'text-gray-900';
   if (value && typeof value === 'object') {
     if (question?.type === 'table') {
       return (
@@ -271,8 +271,18 @@ export function AnswerView({ question, value, muted }: {
       <ul className="mt-0.5 space-y-1">
         {items.map((item) => {
           const v = String(value[item] ?? '').trim();
+          // A sentence (a skill gap and how to close it, an action with its
+          // date) goes under its line, not squeezed to the right of it.
+          if (v && question?.type !== 'ratings' && question?.type !== 'months' && v.length > 24) {
+            return (
+              <li key={item} className={`text-sm ${tone}`}>
+                <span className="block text-xs font-medium text-gray-500">{item}</span>
+                <span className="block whitespace-pre-line break-words">{v}</span>
+              </li>
+            );
+          }
           return (
-            <li key={item} className={`flex items-center justify-between gap-3 text-sm ${tone}`}>
+            <li key={item} className={`flex items-center justify-between gap-3 border-b border-dashed border-gray-200 pb-1 text-sm last:border-0 last:pb-0 ${tone}`}>
               <span className="min-w-0">{item}</span>
               {!v ? (
                 <span className="flex-none text-gray-400">—</span>
@@ -296,5 +306,67 @@ export function AnswerView({ question, value, muted }: {
       </ul>
     );
   }
-  return <span className={`whitespace-pre-line text-sm ${tone}`}>{String(value || '').trim() || '—'}</span>;
+  return <span className={`block whitespace-pre-line break-words text-sm ${tone}`}>{String(value || '').trim() || '—'}</span>;
+}
+
+// A student's goal answers for staff to read: numbered questions in the order
+// they are asked, grouped under their headings, each answer in its own box.
+// Answers to questions no longer asked come last, folded away.
+export function GoalAnswers({ questions, answers }: {
+  questions: Question[];
+  answers: Record<string, AnswerValue>;
+}) {
+  const asked = visibleQuestions(questions, answers);
+  const askedIds = new Set(asked.filter((q) => !isHeading(q)).map((q) => q.id));
+  const leftover = Object.entries(answers).filter(([k, v]) => !askedIds.has(k) && hasAnswer(v));
+  const sections: { title: string | null; items: Question[] }[] = [{ title: null, items: [] }];
+  for (const q of asked) {
+    if (isHeading(q)) sections.push({ title: q.label, items: [] });
+    else sections[sections.length - 1].items.push(q);
+  }
+  let n = 0;
+  return (
+    <div className="space-y-4">
+      {sections.filter((sec) => sec.items.length).map((sec, i) => (
+        <section key={i}>
+          {sec.title && <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-700">{sec.title}</h4>}
+          <dl className="space-y-2">
+            {sec.items.map((q) => {
+              n += 1;
+              const v = answers[q.id];
+              return (
+                <div key={q.id} className="min-w-0 rounded-xl border border-gray-100 bg-gray-50/80 px-3 py-2.5">
+                  <dt className="flex gap-1.5 text-xs leading-snug text-gray-500">
+                    <span className="flex-none font-semibold text-indigo-500">Q{n}</span>
+                    <span>{q.label}</span>
+                  </dt>
+                  <dd className="mt-1.5">
+                    {hasAnswer(v) ? <AnswerView question={q} value={v} /> : <span className="text-sm italic text-gray-400">Not answered</span>}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
+      ))}
+      {leftover.length > 0 && (
+        <details className="rounded-xl border border-dashed border-gray-200 px-3 py-2">
+          <summary className="cursor-pointer text-xs font-semibold text-gray-500">
+            Answers to questions no longer asked ({leftover.length})
+          </summary>
+          <dl className="mt-2 space-y-2">
+            {leftover.map(([k, v]) => {
+              const q = questions.find((x) => x.id === k);
+              return (
+                <div key={k} className="min-w-0 rounded-xl bg-gray-50 px-3 py-2">
+                  <dt className="text-xs text-gray-400">{q?.label || k.replace(/_/g, ' ')}</dt>
+                  <dd className="mt-1"><AnswerView question={q} value={v} muted /></dd>
+                </div>
+              );
+            })}
+          </dl>
+        </details>
+      )}
+    </div>
+  );
 }
