@@ -79,7 +79,8 @@ function matchTeams({ students, prefs, proposals, projects, responded = [], team
 
   // Mentor boards: each takes about the same number of teams.
   const boardOf = (projectId) => String(projectById.get(projectId).board || '').trim().toLowerCase();
-  const boards = [...new Set(projects.map((p) => boardOf(p.id)))];
+  // Projects with no board are outside the balancing (no cap of their own).
+  const boards = [...new Set(projects.map((p) => boardOf(p.id)).filter(Boolean))];
   const balancing = balanceBoards && boards.length > 1;
   const boardCap = balancing ? Math.ceil(Math.ceil(everyone.length / size) / boards.length) : Infinity;
   const boardLoad = (projectId) => {
@@ -87,7 +88,7 @@ function matchTeams({ students, prefs, proposals, projects, responded = [], team
     const b = boardOf(projectId);
     return teams.filter((t) => boardOf(t.projectId) === b).length;
   };
-  const boardRoom = (projectId) => boardCap - boardLoad(projectId);
+  const boardRoom = (projectId) => (boardOf(projectId) ? boardCap - boardLoad(projectId) : Infinity);
   const canOpen = (projectId) => capLeft.get(projectId) > 0 && boardRoom(projectId) > 0;
   const teamsOn = (projectId) => teams.filter((t) => t.projectId === projectId && t.kind === 'MATCHED');
   // Fullest first, so teams reach 5 rather than many sitting at 3.
