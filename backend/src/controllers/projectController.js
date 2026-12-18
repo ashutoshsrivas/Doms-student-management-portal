@@ -15,6 +15,7 @@ const {
   User,
 } = require('../models');
 const { matchTeams } = require('../utils/projectMatching');
+const { evenBoards } = require('../utils/projectBoards');
 
 // Admin, HOD and coordinator (aliased to ADMIN) run project rounds.
 const canManage = (user) => ['ADMIN', 'HOD'].includes(user.role);
@@ -501,6 +502,26 @@ const projectController = {
       for (const p of projects) await setMode(p, mode, t);
     });
     res.json({ changed: projects.length });
+  }),
+
+  // Move whole projects between mentor boards so each board looks after
+  // about the same number of teams. Without apply it only shows the moves.
+  evenOutBoards: handle('evenOutBoards', async (req, res) => {
+    if (!canManage(req.user)) return fail(res, 403, 'Not authorized');
+    const round = await loadRound(req.params.id);
+    const projects = await ProjectItem.findAll({ where: { roundId: round.id } });
+    const teams = await ProjectTeam.findAll({ where: { roundId: round.id }, attributes: ['projectId'] });
+    if (!teams.length) return fail(res, 400, 'Make teams first');
+    const count = (id) => teams.filter((t) => t.projectId === id).length;
+    const plan = evenBoards(projects
+      .filter((p) => !isSelection(p))
+      .map((p) => ({ id: p.id, code: p.code, board: text(p.mentorBoard, 60), teams: count(p.id) })));
+    if (req.body?.apply && plan.moves.length) {
+      await sequelize.transaction(async (t) => {
+        for (const m of plan.moves) await ProjectItem.update({ mentorBoard: m.to }, { where: { id: m.projectId, roundId: round.id }, transaction: t });
+      });
+    }
+    res.json({ ...plan, applied: !!req.body?.apply });
   }),
 
   // Staff pick a student for a selection project. A student can hold one

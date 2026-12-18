@@ -9,7 +9,7 @@ import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import {
   FiPlus, FiLoader, FiUpload, FiEdit2, FiTrash2, FiDownload, FiPlay, FiLock, FiUnlock, FiSend,
-  FiEyeOff, FiSearch, FiUsers, FiSettings, FiX, FiShuffle, FiChevronDown, FiChevronUp, FiStar,
+  FiEyeOff, FiSearch, FiUsers, FiSettings, FiX, FiShuffle, FiChevronDown, FiChevronUp, FiStar, FiList,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import {
@@ -477,6 +477,17 @@ function ProjectRow({ project: p, roundId, reload, onCountChanged }: { project: 
       toast.error(errorOf(e, 'Could not change the highlight'));
     }
   };
+  const toggleMode = async () => {
+    const toList = p.selectionMode !== 'SELECTION';
+    if (toList && !window.confirm(`Fill ${p.code} by selection (a list, no teams)? Team proposals on it are withdrawn; students who chose it become applicants you pick from on the Selections tab.`)) return;
+    try {
+      await apiClient.patch(`/projects/items/${p.id}`, { selectionMode: toList ? 'SELECTION' : 'TEAM' });
+      toast.success(toList ? `${p.code} is now filled by selection` : `${p.code} now uses teams`);
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not change it'));
+    }
+  };
   if (edit) return <ProjectEditor roundId={roundId} project={p} onClose={() => setEdit(false)} onSaved={async () => { setEdit(false); await reload(); }} />;
   return (
     <div className={`rounded-xl border bg-white ${p.highlighted ? 'border-amber-300 ring-1 ring-amber-100' : p.selectionMode === 'SELECTION' ? 'border-violet-200' : 'border-gray-200'}`}>
@@ -500,6 +511,11 @@ function ProjectRow({ project: p, roundId, reload, onCountChanged }: { project: 
           <button type="button" aria-label={p.highlighted ? 'Remove highlight' : 'Highlight for students'} title={p.highlighted ? 'Remove highlight' : 'Highlight for students'}
             onClick={toggleHighlight} className={`rounded-lg p-2 hover:bg-amber-50 ${p.highlighted ? 'text-amber-500' : 'text-gray-400'}`}>
             <FiStar className={`h-4 w-4 ${p.highlighted ? 'fill-current' : ''}`} />
+          </button>
+          <button type="button" onClick={toggleMode}
+            title={p.selectionMode === 'SELECTION' ? 'Filled by selection (list). Click to use teams instead' : 'Uses teams. Click to fill by selection (list, no teams)'}
+            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold ${p.selectionMode === 'SELECTION' ? 'bg-violet-600 text-white hover:bg-violet-700' : 'text-gray-500 hover:bg-violet-50 hover:text-violet-700'}`}>
+            {p.selectionMode === 'SELECTION' ? <><FiList className="h-3.5 w-3.5" /> List</> : <><FiUsers className="h-3.5 w-3.5" /> Teams</>}
           </button>
           <button type="button" aria-label="Edit" onClick={() => setEdit(true)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><FiEdit2 className="h-4 w-4" /></button>
           <button type="button" aria-label="Remove" onClick={remove} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"><FiTrash2 className="h-4 w-4" /></button>
@@ -910,6 +926,8 @@ const RANK_TONE: Record<string, string> = {
   0: 'bg-gray-100 text-gray-600',
 };
 
+type BoardPlan = { before: Record<string, number>; after: Record<string, number>; moves: { projectId: string; code: string; teams: number; from: string; to: string }[] };
+
 function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<void> }) {
   const { round } = data;
   const [busy, setBusy] = useState(false);
@@ -928,6 +946,24 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
     const b = (projectById.get(t.projectId)?.mentorBoard || '').trim() || '—';
     byBoard.set(b, (byBoard.get(b) || 0) + 1);
   }
+
+  const [plan, setPlan] = useState<BoardPlan | null>(null);
+  const evenBoards = async (apply: boolean) => {
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.post(`/projects/rounds/${round.id}/boards/even`, { apply });
+      if (apply) {
+        toast.success(`Moved ${r.moves.length} project${r.moves.length === 1 ? '' : 's'} to other boards`);
+        setPlan(null);
+        await reload();
+      } else if (!r.moves.length) toast.success('Boards are already as even as they can get');
+      else setPlan(r);
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not even out the boards'));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const run = async () => {
     if (data.teams.length && !window.confirm('Make the teams again? Any changes you made by hand will be replaced.')) return;
@@ -1101,6 +1137,42 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
           {[...byBoard.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([b, n]) => (
             <span key={b} className="rounded-full border border-gray-200 bg-white px-2.5 py-1 font-semibold text-gray-700">Board {b} · {n}</span>
           ))}
+          <button type="button" disabled={busy} onClick={() => evenBoards(false)}
+            className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50">
+            Even out boards by moving projects…
+          </button>
+        </div>
+      )}
+      {plan && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setPlan(null)}>
+          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-gray-900">Move {plan.moves.length} project{plan.moves.length === 1 ? '' : 's'} to other boards</h3>
+            <p className="mt-1 text-sm text-gray-500">Each project moves with all its teams. Students and teams do not change; only the board that looks after them.</p>
+            <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+              {(['before', 'after'] as const).map((k) => (
+                <div key={k} className="rounded-xl bg-gray-50 p-3">
+                  <p className="font-semibold uppercase tracking-wide text-gray-500">{k === 'before' ? 'Now' : 'After'}</p>
+                  <p className="mt-1 text-gray-800">{Object.entries(plan[k]).map(([b, n]) => `${b} ${n}`).join(' · ')}</p>
+                </div>
+              ))}
+            </div>
+            <ul className="mt-3 max-h-64 space-y-1 overflow-y-auto text-sm">
+              {plan.moves.map((m) => (
+                <li key={m.projectId} className="flex items-center gap-2 rounded-lg border border-gray-100 px-3 py-1.5">
+                  <b className="w-10">{m.code}</b>
+                  <span className="min-w-0 flex-1 truncate text-gray-600">{projectById.get(m.projectId)?.title}</span>
+                  <span className="flex-none text-xs text-gray-500">{m.teams} team{m.teams === 1 ? '' : 's'}</span>
+                  <span className="flex-none text-xs font-semibold text-gray-800">{m.from} → {m.to}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" className={ghost} onClick={() => setPlan(null)}>Cancel</button>
+              <button type="button" className={primary} disabled={busy} onClick={() => evenBoards(true)}>
+                {busy && <FiLoader className="h-4 w-4 animate-spin" />} Move projects
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

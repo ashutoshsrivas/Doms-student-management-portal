@@ -31,6 +31,7 @@ router.post('/rounds/:id/selections/remove', ctrl.unselectStudent);
 router.patch('/items/:projectId', ctrl.saveProject);
 router.delete('/items/:projectId', ctrl.deleteProject);
 router.post('/rounds/:id/match', ctrl.runMatching);
+router.post('/rounds/:id/boards/even', ctrl.evenOutBoards);
 router.post('/rounds/:id/move', ctrl.moveStudent);
 router.post('/rounds/:id/teams', ctrl.createTeam);
 router.patch('/teams/:teamId', ctrl.updateTeam);
