@@ -10,13 +10,18 @@
 //   4. Never put a student who chose nothing into a team with students who
 //      did: non-responders are teamed with non-responders, on whatever
 //      projects still have room.
+//   5. With balanceBoards, spread teams evenly over the mentor boards: no
+//      board takes more than its share of new teams while others have room.
 //
 // Input
 //   students:  [userId]                       — everyone to be placed
 //   prefs:     { userId: [{ projectId, rank, proposalId }] }
 //   proposals: [{ id, projectId, members: [userId] }]  — proposer + accepted
-//   projects:  [{ id, domain, maxTeams }]
-//   teamSize, minTeamSize, teamsPerProject (default cap when maxTeams empty)
+//   projects:  [{ id, domain, board, maxTeams }]   — team projects only
+//   responded: [userId] — made any choice at all (also counts a student whose
+//              only choices were staff-selected projects they did not get)
+//   teamSize, minTeamSize, teamsPerProject (default cap when maxTeams empty),
+//   balanceBoards
 // Output
 //   { teams: [{ projectId, kind, members: [{ userId, matchedRank, proposalId }] }], summary }
 
@@ -27,7 +32,7 @@ const crypto = require('crypto');
 const order = (id) => crypto.createHash('sha1').update(String(id)).digest('hex');
 const byOrder = (a, b) => (order(a) < order(b) ? -1 : 1);
 
-function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTeamSize = 3, teamsPerProject }) {
+function matchTeams({ students, prefs, proposals, projects, responded = [], teamSize = 5, minTeamSize = 3, teamsPerProject, balanceBoards = false }) {
   const size = Math.max(2, teamSize);
   const min = Math.min(size, Math.max(1, minTeamSize));
   const everyone = [...new Set(students)].sort(byOrder);
@@ -41,11 +46,14 @@ function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTea
     const list = (prefs[uid] || [])
       .filter((p) => projectById.has(p.projectId))
       .sort((a, b) => a.rank - b.rank)
-      .map((p, i) => ({ projectId: p.projectId, rank: i + 1, proposalId: p.proposalId || null }));
+      // Keep the student's own rank (1st/2nd/3rd) even if an earlier choice
+      // was a project that is not in the team pool.
+      .map((p) => ({ projectId: p.projectId, rank: p.rank, proposalId: p.proposalId || null }));
     prefOf.set(uid, list);
   }
-  const responders = everyone.filter((u) => prefOf.get(u).length);
-  const nonResponders = everyone.filter((u) => !prefOf.get(u).length);
+  const answered = new Set(responded);
+  const responders = everyone.filter((u) => prefOf.get(u).length || answered.has(u));
+  const nonResponders = everyone.filter((u) => !prefOf.get(u).length && !answered.has(u));
 
   const autoCap = Math.max(1, Math.ceil(everyone.length / size / Math.max(1, projects.length)) + 1);
   const defaultCap = teamsPerProject > 0 ? teamsPerProject : autoCap;
@@ -68,6 +76,19 @@ function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTea
     return t;
   };
   const roomIn = (t) => size - t.members.length;
+
+  // Mentor boards: each takes about the same number of teams.
+  const boardOf = (projectId) => String(projectById.get(projectId).board || '').trim().toLowerCase();
+  const boards = [...new Set(projects.map((p) => boardOf(p.id)))];
+  const balancing = balanceBoards && boards.length > 1;
+  const boardCap = balancing ? Math.ceil(Math.ceil(everyone.length / size) / boards.length) : Infinity;
+  const boardLoad = (projectId) => {
+    if (!balancing) return 0;
+    const b = boardOf(projectId);
+    return teams.filter((t) => boardOf(t.projectId) === b).length;
+  };
+  const boardRoom = (projectId) => boardCap - boardLoad(projectId);
+  const canOpen = (projectId) => capLeft.get(projectId) > 0 && boardRoom(projectId) > 0;
   const teamsOn = (projectId) => teams.filter((t) => t.projectId === projectId && t.kind === 'MATCHED');
   // Fullest first, so teams reach 5 rather than many sitting at 3.
   const withRoom = (projectId, need = 1) => teamsOn(projectId)
@@ -111,7 +132,7 @@ function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTea
     const free = unplaced(g.members).slice(0, size);
     if (free.length < 2) continue; // what is left of it goes in as individuals
     let team = withRoom(g.projectId, free.length)[0];
-    if (!team && capLeft.get(g.projectId) > 0) team = openTeam(g.projectId);
+    if (!team && canOpen(g.projectId)) team = openTeam(g.projectId);
     if (!team) continue;
     for (const u of free) add(team, u, g.id);
   }
@@ -145,7 +166,7 @@ function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTea
       }
       const k = queue.length;
       let fresh = Math.floor(k / size) + (k % size >= min ? 1 : 0);
-      fresh = Math.min(fresh, Math.max(0, capLeft.get(projectId)));
+      fresh = Math.min(fresh, Math.max(0, capLeft.get(projectId)), Math.max(0, boardRoom(projectId)));
       for (let i = 0; i < fresh; i += 1) {
         const t = openTeam(projectId);
         while (queue.length && roomIn(t) > 0) add(t, queue.shift());
@@ -180,12 +201,16 @@ function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTea
   // Still nobody with room: new teams of their own, on their own choices
   // where possible, otherwise the project with the most room.
   const leftovers = unplaced(responders);
-  const roomiest = () => [...projectIds].sort((a, b) => capLeft.get(b) - capLeft.get(a)
+  // Where to put a new team nobody asked for: a project with room, on the
+  // board with the fewest teams, then the project with the most room.
+  const roomiest = () => [...projectIds].sort((a, b) => (capLeft.get(b) > 0) - (capLeft.get(a) > 0)
+    || boardLoad(a) - boardLoad(b)
+    || capLeft.get(b) - capLeft.get(a)
     || teamsOn(a).length - teamsOn(b).length)[0];
   for (const chunk of balancedChunks(leftovers, size)) {
     const tally = new Map();
     for (const u of chunk) for (const p of prefOf.get(u)) tally.set(p.projectId, (tally.get(p.projectId) || 0) + (4 - p.rank));
-    const choice = [...tally.entries()].filter(([pid]) => capLeft.get(pid) > 0).sort((a, b) => b[1] - a[1])[0];
+    const choice = [...tally.entries()].filter(([pid]) => canOpen(pid)).sort((a, b) => b[1] - a[1])[0];
     const t = openTeam(choice ? choice[0] : roomiest());
     for (const u of chunk) add(t, u);
     topUp(t, 'MATCHED');
@@ -199,7 +224,19 @@ function matchTeams({ students, prefs, proposals, projects, teamSize = 5, minTea
     topUp(t, 'NON_RESPONDER');
   }
 
-  return { teams, summary: summarise({ teams, everyone, responders, nonResponders, groups, capLeft, size, min, defaultCap }) };
+  const teamsByBoard = {};
+  for (const t of teams) {
+    const b = String(projectById.get(t.projectId).board || '').trim() || '—';
+    teamsByBoard[b] = (teamsByBoard[b] || 0) + 1;
+  }
+  return {
+    teams,
+    summary: {
+      ...summarise({ teams, everyone, responders, nonResponders, groups, capLeft, size, min, defaultCap }),
+      teamsByBoard,
+      boardsBalanced: balancing,
+    },
+  };
 }
 
 // Split a list into the fewest groups of at most `size`, sizes differing by

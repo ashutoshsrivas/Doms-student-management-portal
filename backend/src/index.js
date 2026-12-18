@@ -718,21 +718,24 @@ async function start() {
       }
     }
 
-    // Projects: staff can highlight a project for students.
+    // Projects: highlight, staff-selected projects, board balancing.
     for (const col of [
-      { name: 'highlighted', ddl: 'TINYINT(1) NOT NULL DEFAULT 0' },
-      { name: 'highlight_label', ddl: 'VARCHAR(60) NULL' },
+      { table: 'project_items', name: 'highlighted', ddl: 'TINYINT(1) NOT NULL DEFAULT 0' },
+      { table: 'project_items', name: 'highlight_label', ddl: 'VARCHAR(60) NULL' },
+      { table: 'project_items', name: 'selection_mode', ddl: "VARCHAR(16) NOT NULL DEFAULT 'TEAM'" },
+      { table: 'project_items', name: 'seats', ddl: 'INT NULL' },
+      { table: 'project_rounds', name: 'balance_boards', ddl: 'TINYINT(1) NOT NULL DEFAULT 1' },
     ]) {
       try {
-        await sequelize.query(`ALTER TABLE project_items ADD COLUMN ${col.name} ${col.ddl}`);
-        console.log(`Added ${col.name} column to project_items`);
+        await sequelize.query(`ALTER TABLE ${col.table} ADD COLUMN ${col.name} ${col.ddl}`);
+        console.log(`Added ${col.name} column to ${col.table}`);
       } catch (error) {
         if (error.message && error.message.includes('Duplicate column')) {
           // already there
         } else if (error.message && error.message.includes("doesn't exist")) {
           // fresh install — sync already created it
         } else {
-          console.error(`Error adding ${col.name} to project_items:`, error.message);
+          console.error(`Error adding ${col.name} to ${col.table}:`, error.message);
         }
       }
     }

@@ -3259,6 +3259,8 @@ const ProjectRound = sequelize.define('ProjectRound', {
   preferenceCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 3 },
   // How many teams one project may take; empty = worked out from head count.
   teamsPerProject: { type: DataTypes.INTEGER, allowNull: true },
+  // Spread teams evenly over the projects' mentor boards.
+  balanceBoards: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   closesAt: { type: DataTypes.DATE, allowNull: true },
   matchedAt: { type: DataTypes.DATE, allowNull: true },
   matchSummary: { type: DataTypes.JSON, allowNull: true },
@@ -3293,6 +3295,10 @@ const ProjectItem = sequelize.define('ProjectItem', {
   // (e.g. "Industry partner"), otherwise "Highlighted".
   highlighted: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   highlightLabel: { type: DataTypes.STRING(60), allowNull: true },
+  // TEAM: students are matched into teams. SELECTION: no teams — staff pick
+  // students from the applicants on merit, as a list (seats = how many).
+  selectionMode: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'TEAM' },
+  seats: { type: DataTypes.INTEGER, allowNull: true },
 }, {
   tableName: 'project_items',
   timestamps: true,
@@ -3383,6 +3389,24 @@ const ProjectTeamMember = sequelize.define('ProjectTeamMember', {
   ],
 });
 
+// A student picked by staff for a selection-mode project. One per student
+// per round; selected students are left out of team matching.
+const ProjectSelection = sequelize.define('ProjectSelection', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  projectId: { type: DataTypes.UUID, allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  selectedBy: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_selections',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, fields: ['round_id', 'user_id'] },
+    { fields: ['project_id'] },
+  ],
+});
+
 ProjectItem.belongsTo(ProjectRound, { foreignKey: 'roundId', constraints: false });
 ProjectProposal.hasMany(ProjectProposalMember, { foreignKey: 'proposalId', as: 'Members', constraints: false });
 ProjectTeam.hasMany(ProjectTeamMember, { foreignKey: 'teamId', as: 'Members', constraints: false });
@@ -3409,6 +3433,7 @@ module.exports = {
   ProjectProposalMember,
   ProjectTeam,
   ProjectTeamMember,
+  ProjectSelection,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,

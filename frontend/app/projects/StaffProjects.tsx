@@ -110,12 +110,13 @@ function RoundForm({ sessions, round, onClose, onSaved }: {
     preferenceCount: String(round?.preferenceCount ?? 3),
     teamsPerProject: round?.teamsPerProject ? String(round.teamsPerProject) : '',
   });
+  const [balance, setBalance] = useState(round ? round.balanceBoards !== false : true);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f, v: string) => setF({ ...f, [k]: v });
   const save = async () => {
     setBusy(true);
     try {
-      const body = { ...f, closesAt: f.closesAt ? new Date(f.closesAt).toISOString() : null, teamsPerProject: f.teamsPerProject || null };
+      const body = { ...f, closesAt: f.closesAt ? new Date(f.closesAt).toISOString() : null, teamsPerProject: f.teamsPerProject || null, balanceBoards: balance };
       const { data } = round
         ? await apiClient.patch(`/projects/rounds/${round.id}`, body)
         : await apiClient.post('/projects/rounds', body);
@@ -174,6 +175,11 @@ function RoundForm({ sessions, round, onClose, onSaved }: {
             <input inputMode="numeric" className={field} value={f.preferenceCount} onChange={(e) => set('preferenceCount', e.target.value.replace(/\D/g, '').slice(0, 2))} />
           </div>
         </div>
+        <label className="flex items-start gap-2 text-sm text-gray-700 sm:col-span-2">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={balance} onChange={(e) => setBalance(e.target.checked)} />
+          <span><b>Spread teams equally across mentor boards</b><br />
+            <span className="text-xs text-gray-500">No board takes more than its share of teams. A few more students may get a lower choice.</span></span>
+        </label>
       </div>
       <div className="mt-5 flex justify-end gap-2">
         <button type="button" className={ghost} onClick={onClose}>Cancel</button>
@@ -183,7 +189,7 @@ function RoundForm({ sessions, round, onClose, onSaved }: {
   );
 }
 
-type Tab = 'projects' | 'responses' | 'teams';
+type Tab = 'projects' | 'responses' | 'selections' | 'teams';
 
 function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
   roundId: string; sessions: Session[]; onRoundsChanged: (select?: string) => void; onDeleted: () => void;
@@ -304,7 +310,12 @@ function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
       </section>
 
       <div className="flex gap-1 rounded-xl bg-gray-100 p-1">
-        {([['projects', `Projects (${data.projects.length})`], ['responses', `Choices (${chosen}/${data.students.length})`], ['teams', `Teams (${data.teams.length})`]] as [Tab, string][]).map(([k, l]) => (
+        {([
+          ['projects', `Projects (${data.projects.length})`],
+          ['responses', `Choices (${chosen}/${data.students.length})`],
+          ...(data.projects.some((p) => p.selectionMode === 'SELECTION') ? [['selections', `Selections (${data.selections.length})`]] : []),
+          ['teams', `Teams (${data.teams.length})`],
+        ] as [Tab, string][]).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${tab === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}>{l}</button>
         ))}
@@ -312,6 +323,7 @@ function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
 
       {tab === 'projects' && <ProjectsTab data={data} reload={load} onCountChanged={() => onRoundsChanged(round.id)} />}
       {tab === 'responses' && <ResponsesTab data={data} />}
+      {tab === 'selections' && <SelectionsTab data={data} reload={load} />}
       {tab === 'teams' && <TeamsTab data={data} reload={load} />}
     </div>
   );
@@ -349,7 +361,7 @@ function parseSheet(file: File): Promise<Record<string, string>[]> {
   });
 }
 
-const EMPTY_PROJECT = { title: '', domain: '', problem: '', expectedOutput: '', industryPartner: '', roles: '', skills: '', notes: '', facultyName: '', facultyEmail: '', mentorBoard: '', maxTeams: '', highlightLabel: '' };
+const EMPTY_PROJECT = { title: '', domain: '', problem: '', expectedOutput: '', industryPartner: '', roles: '', skills: '', notes: '', facultyName: '', facultyEmail: '', mentorBoard: '', maxTeams: '', highlightLabel: '', seats: '' };
 
 function ProjectsTab({ data, reload, onCountChanged }: { data: ManageData; reload: () => Promise<void>; onCountChanged: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -371,8 +383,52 @@ function ProjectsTab({ data, reload, onCountChanged }: { data: ManageData; reloa
     }
   };
   const shown = data.projects.filter((p) => !q.trim() || `${p.code} ${p.title} ${p.domain} ${p.facultyName} ${p.mentorBoard}`.toLowerCase().includes(q.toLowerCase()));
+  const boards = [...new Set(data.projects.map((p) => (p.mentorBoard || '').trim()).filter(Boolean))].sort();
+  const [board, setBoard] = useState('');
+  const setBoardMode = async (selectionMode: 'TEAM' | 'SELECTION') => {
+    if (!board) return;
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.post(`/projects/rounds/${data.round.id}/projects/mode`, { board, selectionMode });
+      toast.success(`${r.changed} project${r.changed === 1 ? '' : 's'} on board ${board} ${selectionMode === 'SELECTION' ? 'now filled by selection' : 'now use teams'}`);
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not change'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const boardSummary = boards.map((b) => {
+    const list = data.projects.filter((p) => (p.mentorBoard || '').trim() === b);
+    const sel = list.filter((p) => p.selectionMode === 'SELECTION').length;
+    return { b, n: list.length, sel };
+  });
   return (
     <section className="space-y-4">
+      {boards.length > 0 && (
+        <div className="rounded-2xl border border-violet-200 bg-violet-50/50 p-4">
+          <p className="text-sm font-semibold text-gray-900">How students are placed, by mentor board</p>
+          <p className="mt-0.5 text-xs text-gray-600">
+            <b>Teams</b>: matched automatically from choices. <b>Selection</b>: no teams — you pick students from the applicants on merit; anyone not picked is put in a team.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {boardSummary.map(({ b, n, sel }) => (
+              <span key={b} className={`rounded-full px-3 py-1 text-xs font-semibold ${sel === n ? 'bg-violet-600 text-white' : sel ? 'bg-violet-100 text-violet-800' : 'bg-white text-gray-700 border border-gray-200'}`}>
+                Board {b}: {sel === n ? 'selection' : sel ? `${sel} of ${n} by selection` : 'teams'} · {n}
+              </span>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <select className={fieldAuto} value={board} onChange={(e) => setBoard(e.target.value)}>
+              <option value="">Choose a board…</option>
+              {boards.map((b) => <option key={b} value={b}>Board {b}</option>)}
+            </select>
+            <button type="button" className={ghost} disabled={!board || busy} onClick={() => setBoardMode('SELECTION')}>Fill by selection</button>
+            <button type="button" className={ghost} disabled={!board || busy} onClick={() => setBoardMode('TEAM')}>Use teams</button>
+            <span className="text-xs text-gray-500">or set it per project with Edit.</span>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1">
           <FiSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
@@ -423,13 +479,13 @@ function ProjectRow({ project: p, roundId, reload, onCountChanged }: { project: 
   };
   if (edit) return <ProjectEditor roundId={roundId} project={p} onClose={() => setEdit(false)} onSaved={async () => { setEdit(false); await reload(); }} />;
   return (
-    <div className={`rounded-xl border bg-white ${p.highlighted ? 'border-amber-300 ring-1 ring-amber-100' : 'border-gray-200'}`}>
+    <div className={`rounded-xl border bg-white ${p.highlighted ? 'border-amber-300 ring-1 ring-amber-100' : p.selectionMode === 'SELECTION' ? 'border-violet-200' : 'border-gray-200'}`}>
       <div className="flex items-start gap-3 p-4">
         <span className="mt-0.5 rounded-md bg-gray-900 px-1.5 py-0.5 text-[11px] font-bold text-white">{p.code}</span>
         <button type="button" onClick={() => setOpen(!open)} className="min-w-0 flex-1 text-left">
           <p className="font-semibold text-gray-900">{p.title}</p>
           <p className="mt-0.5 text-xs text-gray-500">
-            {[p.highlighted && `★ ${p.highlightLabel || 'Highlighted'}`, p.domain, p.facultyName, p.mentorBoard && `Board ${p.mentorBoard}`, p.maxTeams && `max ${p.maxTeams} teams`].filter(Boolean).join(' · ')}
+            {[p.selectionMode === 'SELECTION' && `Selection${p.seats ? ` · ${p.seats} seats` : ''}`, p.highlighted && `★ ${p.highlightLabel || 'Highlighted'}`, p.domain, p.facultyName, p.mentorBoard && `Board ${p.mentorBoard}`, p.maxTeams && `max ${p.maxTeams} teams`].filter(Boolean).join(' · ')}
           </p>
         </button>
         <div className="hidden flex-none gap-1 text-center sm:flex" title="Students who chose it 1st / 2nd / 3rd">
@@ -470,12 +526,13 @@ function ProjectEditor({ roundId, project, onClose, onSaved }: { roundId: string
     return out;
   });
   const [highlighted, setHighlighted] = useState(!!project?.highlighted);
+  const [mode, setMode] = useState<'TEAM' | 'SELECTION'>(project?.selectionMode || 'TEAM');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      if (project) await apiClient.patch(`/projects/items/${project.id}`, { ...f, highlighted, code: project.code });
-      else await apiClient.post(`/projects/rounds/${roundId}/projects`, { ...f, highlighted });
+      if (project) await apiClient.patch(`/projects/items/${project.id}`, { ...f, highlighted, selectionMode: mode, code: project.code });
+      else await apiClient.post(`/projects/rounds/${roundId}/projects`, { ...f, highlighted, selectionMode: mode });
       toast.success('Saved');
       onSaved();
     } catch (e) {
@@ -499,10 +556,25 @@ function ProjectEditor({ roundId, project, onClose, onSaved }: { roundId: string
         {input('title', 'Title', false, true)}
         {input('domain', 'Domain (separate several with ;)')}
         <div>
-          <label className={label}>Most teams on this project</label>
-          <input inputMode="numeric" className={field} value={f.maxTeams} placeholder="Round default"
-            onChange={(e) => setF({ ...f, maxTeams: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+          <label className={label}>How students are placed</label>
+          <select className={field} value={mode} onChange={(e) => setMode(e.target.value as 'TEAM' | 'SELECTION')}>
+            <option value="TEAM">Teams — matched from choices</option>
+            <option value="SELECTION">Selection — staff pick on merit (no teams)</option>
+          </select>
         </div>
+        {mode === 'TEAM' ? (
+          <div>
+            <label className={label}>Most teams on this project</label>
+            <input inputMode="numeric" className={field} value={f.maxTeams} placeholder="Round default"
+              onChange={(e) => setF({ ...f, maxTeams: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+          </div>
+        ) : (
+          <div>
+            <label className={label}>Seats (how many students)</label>
+            <input inputMode="numeric" className={field} value={f.seats} placeholder="No limit"
+              onChange={(e) => setF({ ...f, seats: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+          </div>
+        )}
         {input('problem', 'Problem statement and objectives', true, true)}
         {input('expectedOutput', 'Expected output', true)}
         {input('skills', 'Skills / specialisations', true)}
@@ -639,6 +711,196 @@ function ResponsesTab({ data }: { data: ManageData }) {
   );
 }
 
+// ─────────────────────────── Selections tab ───────────────────────────
+
+// Projects filled by merit: staff pick students from the applicants (or
+// anyone in the session). No teams — just a list per project.
+function SelectionsTab({ data, reload }: { data: ManageData; reload: () => Promise<void> }) {
+  const { round } = data;
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<{ userId: string; projectId: string } | null>(null);
+  const editable = round.status === 'OPEN' || round.status === 'CLOSED';
+  const selProjects = data.projects.filter((p) => p.selectionMode === 'SELECTION');
+  const selectedFor = useMemo(() => new Map(data.selections.map((x) => [x.userId, x.projectId])), [data.selections]);
+  const code = useMemo(() => new Map(data.projects.map((p) => [p.id, p])), [data.projects]);
+
+  const select = async (projectId: string, userId: string) => {
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.post(`/projects/rounds/${round.id}/selections`, { projectId, userId });
+      toast.success(r.message);
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not select'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const unselect = async (userId: string, teamId: string | null) => {
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.post(`/projects/rounds/${round.id}/selections/remove`, { userId, teamId });
+      toast.success(r.message);
+      setRemoving(null);
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not remove'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Before teams exist a removed student simply joins the matching later;
+  // after, they must be put into a team.
+  const askRemove = (userId: string, projectId: string) => {
+    if (data.teams.length) setRemoving({ userId, projectId });
+    else unselect(userId, null);
+  };
+
+  return (
+    <section className="space-y-4">
+      <p className="rounded-xl bg-violet-50 px-4 py-3 text-sm text-violet-900">
+        Pick students for each project on merit. Selected students are left out of team matching; applicants you do not pick are put in teams
+        using their other choices{data.teams.length ? '' : ' when you make teams'}.
+        {!editable && ' Unpublish to change selections.'}
+      </p>
+      {selProjects.map((p) => (
+        <SelectionProject key={p.id} project={p} data={data} busy={busy || !editable} selectedFor={selectedFor} code={code}
+          onSelect={(userId) => select(p.id, userId)} onRemove={(userId) => askRemove(userId, p.id)} />
+      ))}
+      {removing && (
+        <RemoveDialog data={data} userId={removing.userId} busy={busy}
+          onCancel={() => setRemoving(null)} onConfirm={(teamId) => unselect(removing.userId, teamId)} />
+      )}
+    </section>
+  );
+}
+
+function SelectionProject({ project: p, data, busy, selectedFor, code, onSelect, onRemove }: {
+  project: StaffProject; data: ManageData; busy: boolean; selectedFor: Map<string, string>; code: Map<string, StaffProject>;
+  onSelect: (userId: string) => void; onRemove: (userId: string) => void;
+}) {
+  const [open, setOpen] = useState(true);
+  const [q, setQ] = useState('');
+  const chosen = data.selections.filter((x) => x.projectId === p.id).map((x) => x.userId);
+  const applicants = data.students
+    .map((s) => ({ s, pref: s.preferences.find((x) => x.projectId === p.id) }))
+    .filter(({ s, pref }) => pref && !chosen.includes(s.id))
+    .sort((a, b) => (a.pref!.rank - b.pref!.rank) || a.s.name.localeCompare(b.s.name));
+  const full = !!p.seats && chosen.length >= p.seats;
+  const others = q.trim().length >= 2
+    ? data.students.filter((s) => !chosen.includes(s.id) && !s.preferences.some((x) => x.projectId === p.id)
+      && `${s.name} ${s.registrationNumber}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8)
+    : [];
+  const who = (id: string) => data.people[id];
+  return (
+    <div className="rounded-2xl border border-violet-200 bg-white">
+      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 p-4 text-left">
+        <span className="mt-0.5 rounded-md bg-violet-600 px-1.5 py-0.5 text-[11px] font-bold text-white">{p.code}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold text-gray-900">{p.title}</span>
+          <span className="block text-xs text-gray-500">{[p.facultyName, p.mentorBoard && `Board ${p.mentorBoard}`].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className={`flex-none rounded-full px-2.5 py-1 text-xs font-bold ${full ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-700'}`}>
+          {chosen.length}{p.seats ? ` / ${p.seats}` : ''} selected · {applicants.length + chosen.filter((id) => data.students.find((s) => s.id === id)?.preferences.some((x) => x.projectId === p.id)).length} applied
+        </span>
+        {open ? <FiChevronUp className="mt-1 flex-none text-gray-400" /> : <FiChevronDown className="mt-1 flex-none text-gray-400" />}
+      </button>
+      {open && (
+        <div className="grid gap-4 border-t border-gray-100 p-4 lg:grid-cols-2">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Selected</h4>
+            <ul className="mt-2 space-y-1.5">
+              {chosen.map((id) => (
+                <li key={id} className="flex items-center gap-2 rounded-lg bg-violet-50 px-3 py-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate"><b className="font-medium text-gray-900">{who(id)?.name}</b>
+                    <span className="ml-1.5 text-xs text-gray-500">{who(id)?.registrationNumber}{who(id)?.section ? ` · ${who(id)?.section}` : ''}</span></span>
+                  <button type="button" disabled={busy} onClick={() => onRemove(id)} className="flex-none rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40">Remove</button>
+                </li>
+              ))}
+              {!chosen.length && <li className="text-sm text-gray-400">Nobody selected yet</li>}
+            </ul>
+          </div>
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Applicants</h4>
+            <ul className="mt-2 max-h-80 space-y-1.5 overflow-y-auto">
+              {applicants.map(({ s, pref }) => {
+                const elsewhere = selectedFor.get(s.id);
+                return (
+                  <li key={s.id} className="flex items-center gap-2 rounded-lg border border-gray-100 px-3 py-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate"><b className="font-medium text-gray-900">{s.name}</b>
+                      <span className="ml-1.5 text-xs text-gray-500">{s.registrationNumber}{s.section ? ` · ${s.section}` : ''}</span></span>
+                    <span className="flex-none rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600">{ordinal(pref!.rank)}</span>
+                    {elsewhere && <span className="flex-none text-[11px] text-amber-600">on {code.get(elsewhere)?.code}</span>}
+                    <button type="button" disabled={busy || full} onClick={() => onSelect(s.id)}
+                      className="flex-none rounded-lg bg-violet-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-40">Select</button>
+                  </li>
+                );
+              })}
+              {!applicants.length && <li className="text-sm text-gray-400">No other applicants</li>}
+            </ul>
+            <div className="relative mt-3">
+              <FiSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add a student who did not apply" className={`${field} pl-9`} disabled={busy || full} />
+            </div>
+            {others.length > 0 && (
+              <ul className="mt-1.5 space-y-1">
+                {others.map((s) => (
+                  <li key={s.id} className="flex items-center gap-2 px-1 text-sm">
+                    <span className="min-w-0 flex-1 truncate">{s.name} <span className="text-xs text-gray-500">{s.registrationNumber}</span></span>
+                    {selectedFor.get(s.id) && <span className="text-[11px] text-amber-600">on {code.get(selectedFor.get(s.id)!)?.code}</span>}
+                    <button type="button" disabled={busy || full} onClick={() => { onSelect(s.id); setQ(''); }}
+                      className="rounded-lg border border-violet-200 px-2 py-0.5 text-xs font-semibold text-violet-700 hover:bg-violet-50">Select</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Teams already exist, so a student taken off a selection list goes into a
+// team: one staff choose, or the best team with room.
+function RemoveDialog({ data, userId, busy, onCancel, onConfirm }: {
+  data: ManageData; userId: string; busy: boolean; onCancel: () => void; onConfirm: (teamId: string) => void;
+}) {
+  const [teamId, setTeamId] = useState('auto');
+  const s = data.people[userId];
+  const projectById = new Map(data.projects.map((p) => [p.id, p]));
+  const prefs = data.students.find((x) => x.id === userId)?.preferences || [];
+  const options = data.teams
+    .map((t) => {
+      const pref = prefs.find((p) => p.projectId === t.projectId);
+      return { t, pref, full: t.members.length >= data.round.teamSize };
+    })
+    .sort((a, b) => (a.pref ? a.pref.rank : 9) - (b.pref ? b.pref.rank : 9) || a.t.number - b.t.number);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onCancel}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <h3 className="text-lg font-bold text-gray-900">Put {s?.name || 'this student'} in a team</h3>
+        <p className="mt-1 text-sm text-gray-500">Teams have already been made, so they need a team when they come off the list.</p>
+        <label className={`${label} mt-4`}>Team</label>
+        <select className={field} value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+          <option value="auto">Automatic — a team on one of their choices, else the emptiest team</option>
+          {options.map(({ t, pref, full }) => (
+            <option key={t.id} value={t.id}>
+              Team {t.number} · {projectById.get(t.projectId)?.code} ({t.members.length}/{data.round.teamSize}){pref ? ` · their ${ordinal(pref.rank)} choice` : ''}{full ? ' · full' : ''}
+            </option>
+          ))}
+        </select>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className={ghost} onClick={onCancel}>Cancel</button>
+          <button type="button" className={primary} disabled={busy} onClick={() => onConfirm(teamId)}>
+            {busy && <FiLoader className="h-4 w-4 animate-spin" />} Remove and place
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─────────────────────────── Teams tab ───────────────────────────
 
 const RANK_TONE: Record<string, string> = {
@@ -655,9 +917,17 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
   const projectById = useMemo(() => new Map(data.projects.map((p) => [p.id, p])), [data.projects]);
   const responded = useMemo(() => new Set(data.students.filter((s) => s.preferences.length).map((s) => s.id)), [data.students]);
   const placed = new Set(data.teams.flatMap((t) => t.members.map((m) => m.userId)));
-  const unplaced = data.students.filter((s) => !placed.has(s.id));
+  const selected = new Set(data.selections.map((x) => x.userId));
+  const unplaced = data.students.filter((s) => !placed.has(s.id) && !selected.has(s.id));
+  const teamProjects = data.projects.filter((p) => p.selectionMode !== 'SELECTION');
   const editable = round.status === 'CLOSED';
   const summary = round.matchSummary;
+  // Teams per mentor board, as they stand now (after any hand edits).
+  const byBoard = new Map<string, number>();
+  for (const t of data.teams) {
+    const b = (projectById.get(t.projectId)?.mentorBoard || '').trim() || '—';
+    byBoard.set(b, (byBoard.get(b) || 0) + 1);
+  }
 
   const run = async () => {
     if (data.teams.length && !window.confirm('Make the teams again? Any changes you made by hand will be replaced.')) return;
@@ -737,8 +1007,25 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
         };
       });
     });
+    const selectedRows = data.selections.map((x) => {
+      const p = projectById.get(x.projectId);
+      const s = data.people[x.userId];
+      const pref = data.students.find((st) => st.id === x.userId)?.preferences.find((pp) => pp.projectId === x.projectId);
+      return {
+        'Project code': p?.code || '',
+        Project: p?.title || '',
+        Faculty: p?.facultyName || '',
+        'Mentor board': p?.mentorBoard || '',
+        Student: s?.name || '',
+        'Registration no': s?.registrationNumber || '',
+        Section: s?.section || '',
+        Email: s?.email || '',
+        Applied: pref ? `${ordinal(pref.rank)} choice` : 'Did not apply',
+      };
+    });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Teams');
+    if (selectedRows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(selectedRows), 'Selected');
     XLSX.writeFile(wb, `${round.title} - teams.xlsx`);
   };
 
@@ -773,7 +1060,7 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
         {editable && data.teams.length > 0 && (
           <select className={fieldAuto} value="" disabled={busy} onChange={(e) => newTeam(e.target.value)}>
             <option value="">+ Empty team on…</option>
-            {data.projects.map((p) => <option key={p.id} value={p.id}>{p.code} {p.title.slice(0, 60)}</option>)}
+            {teamProjects.map((p) => <option key={p.id} value={p.id}>{p.code} {p.title.slice(0, 60)}</option>)}
           </select>
         )}
         <div className="relative ml-auto min-w-[200px]">
@@ -791,6 +1078,7 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
           <Stat value={summary.byRank.other} label="none of their choices" />
           <Stat value={summary.nonResponders} label="did not choose (teamed together)" tone="text-rose-600" />
           <Stat value={`${summary.proposalsIntact}/${summary.proposals}`} label="proposed teams kept together" />
+          {summary.selected ? <Stat value={summary.selected} label="selected on merit (not teamed)" tone="text-violet-600" /> : null}
         </div>
       )}
       {summary && data.teams.length > 0 && (
@@ -800,6 +1088,15 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
           {summary.overCapacity.length > 0 && ` ${summary.overCapacity.length} project(s) went over their team limit.`}
           {' '}The counts above are from when teams were made; changes by hand show in the teams below.
         </p>
+      )}
+
+      {data.teams.length > 0 && byBoard.size > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-gray-600">Teams by mentor board{round.balanceBoards ? ' (balanced)' : ''}:</span>
+          {[...byBoard.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([b, n]) => (
+            <span key={b} className="rounded-full border border-gray-200 bg-white px-2.5 py-1 font-semibold text-gray-700">Board {b} · {n}</span>
+          ))}
+        </div>
       )}
 
       {unplaced.length > 0 && data.teams.length > 0 && (
@@ -836,7 +1133,7 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
               </div>
               {editable ? (
                 <select className={`${field} mt-2 py-1.5 font-semibold`} value={t.projectId} disabled={busy} onChange={(e) => changeProject(t, e.target.value)}>
-                  {data.projects.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.title}</option>)}
+                  {teamProjects.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.title}</option>)}
                 </select>
               ) : (
                 <p className="mt-2 text-sm font-semibold text-gray-900">{p?.code} · {p?.title}</p>

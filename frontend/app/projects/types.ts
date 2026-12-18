@@ -15,6 +15,9 @@ export type Project = {
   notes: string | null;
   highlighted: boolean;
   highlightLabel: string | null;
+  // TEAM: matched into teams. SELECTION: staff pick students on merit (a list, no teams).
+  selectionMode: 'TEAM' | 'SELECTION';
+  seats: number | null;
 };
 
 export type StaffProject = Project & {
@@ -57,6 +60,7 @@ export type StudentRound = {
   preferences: Preference[];
   proposals: StudentProposal[];
   team: { number: number; projectId: string; members: Person[] } | null;
+  selection: { projectId: string; members: Person[] } | null;
 };
 
 export type MatchSummary = {
@@ -73,6 +77,9 @@ export type MatchSummary = {
   minTeamSize: number;
   teamsPerProject: number;
   overCapacity: { projectId: string; over: number }[];
+  teamsByBoard?: Record<string, number>;
+  boardsBalanced?: boolean;
+  selected?: number;
 };
 
 export type StaffRound = {
@@ -86,6 +93,7 @@ export type StaffRound = {
   minTeamSize: number;
   preferenceCount: number;
   teamsPerProject: number | null;
+  balanceBoards: boolean;
   closesAt: string | null;
   matchedAt: string | null;
   matchSummary: MatchSummary | null;
@@ -119,6 +127,7 @@ export type ManageData = {
   people: Record<string, CohortStudent>;
   proposals: { id: string; projectId: string; proposerId: string; createdAt: string; members: { userId: string; status: MemberStatus }[] }[];
   teams: Team[];
+  selections: { projectId: string; userId: string; createdAt: string }[];
 };
 
 export const STATUS_LABEL: Record<RoundStatus, string> = {

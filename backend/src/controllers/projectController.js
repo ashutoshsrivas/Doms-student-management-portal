@@ -8,6 +8,7 @@ const {
   ProjectProposalMember,
   ProjectTeam,
   ProjectTeamMember,
+  ProjectSelection,
   AcademicSession,
   StudentSession,
   SessionSection,
@@ -88,7 +89,10 @@ const publicProject = (p) => ({
   notes: p.notes,
   highlighted: !!p.highlighted,
   highlightLabel: p.highlighted ? p.highlightLabel || null : null,
+  selectionMode: p.selectionMode === 'SELECTION' ? 'SELECTION' : 'TEAM',
+  seats: p.seats || null,
 });
+const isSelection = (p) => p && p.selectionMode === 'SELECTION';
 const staffProject = (p) => ({
   ...publicProject(p),
   facultyName: p.facultyName,
@@ -109,6 +113,7 @@ const shapeRound = (r, sessionName) => ({
   minTeamSize: r.minTeamSize,
   preferenceCount: r.preferenceCount,
   teamsPerProject: r.teamsPerProject,
+  balanceBoards: r.balanceBoards !== false,
   closesAt: r.closesAt,
   matchedAt: r.matchedAt,
   matchSummary: json(r.matchSummary, null),
@@ -183,6 +188,42 @@ async function withdrawProposal(proposal, t) {
   await ProjectPreference.update({ proposalId: null }, { where: { proposalId: proposal.id }, transaction: t });
 }
 
+// Switch a project between teams and staff selection. Refused when it would
+// strand people: teams already on it, or students already selected for it.
+// Team proposals for a project that becomes selection-only are withdrawn;
+// everyone keeps the project as their own choice (now an application).
+async function setMode(project, mode, t) {
+  const next = mode === 'SELECTION' ? 'SELECTION' : 'TEAM';
+  if ((project.selectionMode || 'TEAM') === next) return;
+  if (next === 'SELECTION') {
+    const teams = await ProjectTeam.count({ where: { projectId: project.id }, transaction: t });
+    if (teams) throw httpError(400, `${project.code} already has teams — move them to other projects first`);
+    const proposals = await ProjectProposal.findAll({ where: { projectId: project.id, status: 'ACTIVE' }, transaction: t });
+    for (const p of proposals) await withdrawProposal(p, t);
+  } else {
+    const picked = await ProjectSelection.count({ where: { projectId: project.id }, transaction: t });
+    if (picked) throw httpError(400, `${project.code} has selected students — take them off its list first`);
+  }
+  await project.update({ selectionMode: next }, { transaction: t });
+}
+
+// The team a student should go into when nobody chose one: a team with room
+// on their best-ranked team project, otherwise the emptiest team that is not
+// a team of non-responders.
+async function bestTeamFor(round, userId, t) {
+  const teams = await ProjectTeam.findAll({ where: { roundId: round.id }, transaction: t });
+  const members = await ProjectTeamMember.findAll({ where: { roundId: round.id }, transaction: t });
+  const size = (team) => members.filter((m) => m.teamId === team.id && m.userId !== userId).length;
+  const open = teams.filter((team) => size(team) < round.teamSize);
+  const prefs = await ProjectPreference.findAll({ where: { roundId: round.id, userId }, order: [['rank', 'ASC']], transaction: t });
+  for (const p of prefs) {
+    const hit = open.filter((team) => team.projectId === p.projectId).sort((a, b) => size(b) - size(a))[0];
+    if (hit) return hit;
+  }
+  const pool = open.filter((team) => team.kind !== 'NON_RESPONDER');
+  return (pool.length ? pool : open).sort((a, b) => size(a) - size(b) || a.number - b.number)[0] || null;
+}
+
 const projectController = {
   // ───────────────────────────── Staff ─────────────────────────────
 
@@ -219,6 +260,7 @@ const projectController = {
       minTeamSize: int(b.minTeamSize, 1, teamSize, Math.min(3, teamSize)),
       preferenceCount: int(b.preferenceCount, 1, 10, 3),
       teamsPerProject: int(b.teamsPerProject, 1, 100, null),
+      balanceBoards: b.balanceBoards !== false,
       closesAt: b.closesAt ? new Date(b.closesAt) : null,
       createdBy: req.user.id,
     });
@@ -237,6 +279,7 @@ const projectController = {
     if ('instructions' in b) patch.instructions = text(b.instructions, 5000);
     if ('closesAt' in b) patch.closesAt = b.closesAt ? new Date(b.closesAt) : null;
     if ('teamsPerProject' in b) patch.teamsPerProject = int(b.teamsPerProject, 1, 100, null);
+    if ('balanceBoards' in b) patch.balanceBoards = !!b.balanceBoards;
     const sizesChange = ['teamSize', 'minTeamSize', 'preferenceCount'].some((k) => k in b);
     if (sizesChange) {
       const prefs = await ProjectPreference.count({ where: { roundId: round.id } });
@@ -297,11 +340,12 @@ const projectController = {
     const members = await ProjectProposalMember.findAll({ where: { roundId: round.id, proposalId: { [Op.in]: proposals.map((p) => p.id) } } });
     const teams = await ProjectTeam.findAll({ where: { roundId: round.id }, order: [['number', 'ASC']] });
     const teamMembers = await ProjectTeamMember.findAll({ where: { roundId: round.id } });
+    const selections = await ProjectSelection.findAll({ where: { roundId: round.id }, order: [['createdAt', 'ASC']] });
 
     // People outside the cohort (withdrawn since) can still appear in old
     // choices; name them too so nothing shows as a bare id.
     const known = new Map(students.map((s) => [s.id, s]));
-    const strays = [...new Set([...prefs.map((p) => p.userId), ...teamMembers.map((m) => m.userId), ...proposals.map((p) => p.proposerId)])]
+    const strays = [...new Set([...prefs.map((p) => p.userId), ...teamMembers.map((m) => m.userId), ...proposals.map((p) => p.proposerId), ...selections.map((x) => x.userId)])]
       .filter((id) => !known.has(id));
     if (strays.length) {
       const users = await User.findAll({ where: { id: { [Op.in]: strays } }, attributes: ['id', 'firstName', 'lastName', 'email', 'registrationNumber'] });
@@ -330,6 +374,7 @@ const projectController = {
         createdAt: p.createdAt,
         members: members.filter((m) => m.proposalId === p.id).map((m) => ({ userId: m.userId, status: m.status })),
       })),
+      selections: selections.map((x) => ({ projectId: x.projectId, userId: x.userId, createdAt: x.createdAt })),
       teams: teams.map((t) => ({
         id: t.id,
         projectId: t.projectId,
@@ -345,11 +390,17 @@ const projectController = {
     const b = req.body || {};
     const existing = req.params.projectId ? await ProjectItem.findByPk(req.params.projectId) : null;
     if (req.params.projectId && !existing) return fail(res, 404, 'Project not found');
-    // Just switching the highlight on or off from the list.
-    if (existing && 'highlighted' in b && Object.keys(b).every((k) => ['highlighted', 'highlightLabel'].includes(k))) {
-      await existing.update({
-        highlighted: !!b.highlighted,
-        ...('highlightLabel' in b ? { highlightLabel: text(b.highlightLabel, 60) } : {}),
+    // Quick changes from the list: the highlight, or how students are placed.
+    const QUICK = ['highlighted', 'highlightLabel', 'selectionMode', 'seats'];
+    const keys = Object.keys(b);
+    if (existing && keys.length && keys.every((k) => QUICK.includes(k))) {
+      const patch = {};
+      if ('highlighted' in b) patch.highlighted = !!b.highlighted;
+      if ('highlightLabel' in b) patch.highlightLabel = text(b.highlightLabel, 60);
+      if ('seats' in b) patch.seats = int(b.seats, 1, 500, null);
+      await sequelize.transaction(async (t) => {
+        if ('selectionMode' in b) await setMode(existing, b.selectionMode, t);
+        await existing.update(patch, { transaction: t });
       });
       return res.json({ project: staffProject(existing) });
     }
@@ -370,12 +421,17 @@ const projectController = {
       maxTeams: int(b.maxTeams, 1, 100, null),
       highlighted: !!b.highlighted,
       highlightLabel: text(b.highlightLabel, 60),
+      seats: int(b.seats, 1, 500, null),
     };
     if (!fields.title) return fail(res, 400, 'A project needs a title');
     if (existing) {
-      await existing.update(fields);
+      await sequelize.transaction(async (t) => {
+        if ('selectionMode' in b) await setMode(existing, b.selectionMode, t);
+        await existing.update(fields, { transaction: t });
+      });
       return res.json({ project: staffProject(existing) });
     }
+    fields.selectionMode = b.selectionMode === 'SELECTION' ? 'SELECTION' : 'TEAM';
     const count = await ProjectItem.count({ where: { roundId: round.id } });
     const project = await ProjectItem.create({
       ...fields,
@@ -429,13 +485,91 @@ const projectController = {
     res.json({ added: created.length, skipped: clean.length - created.length });
   }),
 
+  // Switch every project of one mentor board between teams and staff selection.
+  setBoardMode: handle('setBoardMode', async (req, res) => {
+    if (!canManage(req.user)) return fail(res, 403, 'Not authorized');
+    const round = await loadRound(req.params.id);
+    const board = String(req.body?.board || '').trim().toLowerCase();
+    const mode = req.body?.selectionMode === 'SELECTION' ? 'SELECTION' : 'TEAM';
+    const projects = (await ProjectItem.findAll({ where: { roundId: round.id } }))
+      .filter((p) => String(p.mentorBoard || '').trim().toLowerCase() === board);
+    if (!projects.length) return fail(res, 400, 'No project has that mentor board');
+    await sequelize.transaction(async (t) => {
+      for (const p of projects) await setMode(p, mode, t);
+    });
+    res.json({ changed: projects.length });
+  }),
+
+  // Staff pick a student for a selection project. A student can hold one
+  // selection; picking them takes them out of any team they were in.
+  selectStudent: handle('selectStudent', async (req, res) => {
+    if (!canManage(req.user)) return fail(res, 403, 'Not authorized');
+    const round = await loadRound(req.params.id);
+    if (!['OPEN', 'CLOSED'].includes(round.status)) return fail(res, 400, round.status === 'PUBLISHED' ? 'Unpublish to change selections' : 'Open the round first');
+    const project = await ProjectItem.findOne({ where: { id: req.body?.projectId, roundId: round.id } });
+    if (!isSelection(project)) return fail(res, 400, 'That project is not a selection project');
+    const userId = String(req.body?.userId || '');
+    const students = await cohort(round.academicSessionId);
+    if (!students.some((s) => s.id === userId)) return fail(res, 400, 'That student is not in this session');
+    const notes = [];
+    await sequelize.transaction(async (t) => {
+      const taken = await ProjectSelection.count({ where: { roundId: round.id, projectId: project.id }, transaction: t });
+      const mine = await ProjectSelection.findOne({ where: { roundId: round.id, userId }, transaction: t, lock: t.LOCK.UPDATE });
+      if (mine && mine.projectId === project.id) throw httpError(400, 'Already selected for this project');
+      if (project.seats && taken >= project.seats) throw httpError(400, `All ${project.seats} seats on ${project.code} are filled — remove someone first`);
+      if (mine) {
+        const from = await ProjectItem.findByPk(mine.projectId, { transaction: t });
+        notes.push(`moved from ${from?.code || 'another project'}`);
+        await mine.update({ projectId: project.id, selectedBy: req.user.id }, { transaction: t });
+      } else {
+        await ProjectSelection.create({ roundId: round.id, projectId: project.id, userId, selectedBy: req.user.id }, { transaction: t });
+      }
+      const membership = await ProjectTeamMember.findOne({ where: { roundId: round.id, userId }, transaction: t });
+      if (membership) {
+        const team = await ProjectTeam.findByPk(membership.teamId, { transaction: t });
+        notes.push(`taken out of Team ${team?.number}`);
+        await membership.destroy({ transaction: t });
+      }
+    });
+    res.json({ message: `Selected${notes.length ? ` (${notes.join('; ')})` : ''}` });
+  }),
+
+  // Taking a student off a selection list. Once teams exist they must go
+  // into one: a team staff choose, or 'auto' — the best team with room.
+  unselectStudent: handle('unselectStudent', async (req, res) => {
+    if (!canManage(req.user)) return fail(res, 403, 'Not authorized');
+    const round = await loadRound(req.params.id);
+    if (!['OPEN', 'CLOSED'].includes(round.status)) return fail(res, 400, 'Unpublish to change selections');
+    const userId = String(req.body?.userId || '');
+    const target = req.body?.teamId || null;
+    const selection = await ProjectSelection.findOne({ where: { roundId: round.id, userId } });
+    if (!selection) return fail(res, 404, 'That student is not selected');
+    const teamCount = await ProjectTeam.count({ where: { roundId: round.id } });
+    if (teamCount && !target) return fail(res, 400, 'Teams have been made — choose a team for this student');
+    let placed = null;
+    await sequelize.transaction(async (t) => {
+      await selection.destroy({ transaction: t });
+      if (!teamCount) return;
+      let team;
+      if (target === 'auto') team = await bestTeamFor(round, userId, t);
+      else team = await ProjectTeam.findOne({ where: { id: target, roundId: round.id }, transaction: t });
+      if (!team) throw httpError(400, target === 'auto' ? 'Every team is full — choose a team for this student' : 'Team not found');
+      const pref = await ProjectPreference.findOne({ where: { roundId: round.id, userId, projectId: team.projectId }, transaction: t });
+      await ProjectTeamMember.destroy({ where: { roundId: round.id, userId }, transaction: t });
+      await ProjectTeamMember.create({ teamId: team.id, roundId: round.id, userId, matchedRank: pref ? pref.rank : 0, proposalId: null }, { transaction: t });
+      placed = team.number;
+    });
+    res.json({ message: placed ? `Removed and put in Team ${placed}` : 'Removed from the list' });
+  }),
+
   deleteProject: handle('deleteProject', async (req, res) => {
     if (!canManage(req.user)) return fail(res, 403, 'Not authorized');
     const project = await ProjectItem.findByPk(req.params.projectId);
     if (!project) return fail(res, 404, 'Project not found');
     const used = await ProjectPreference.count({ where: { projectId: project.id } })
       + await ProjectTeam.count({ where: { projectId: project.id } })
-      + await ProjectProposal.count({ where: { projectId: project.id, status: 'ACTIVE' } });
+      + await ProjectProposal.count({ where: { projectId: project.id, status: 'ACTIVE' } })
+      + await ProjectSelection.count({ where: { projectId: project.id } });
     if (used) return fail(res, 400, 'Students have already chosen this project, so it cannot be removed');
     await project.destroy();
     res.json({ message: 'Project removed' });
@@ -449,9 +583,12 @@ const projectController = {
     if (round.status === 'PUBLISHED') return fail(res, 400, 'Unpublish the teams before matching again');
     if (round.status !== 'CLOSED') return fail(res, 400, 'Close the round to students before making teams');
     const students = await cohort(round.academicSessionId);
-    const ids = new Set(students.map((s) => s.id));
-    const projects = await ProjectItem.findAll({ where: { roundId: round.id }, order: [['sortOrder', 'ASC']] });
-    if (!projects.length) return fail(res, 400, 'There are no projects in this round');
+    // Students staff selected for a selection project are not teamed.
+    const selected = new Set((await ProjectSelection.findAll({ where: { roundId: round.id }, attributes: ['userId'] })).map((x) => x.userId));
+    const ids = new Set(students.map((s) => s.id).filter((id) => !selected.has(id)));
+    const projects = (await ProjectItem.findAll({ where: { roundId: round.id }, order: [['sortOrder', 'ASC']] }))
+      .filter((p) => !isSelection(p));
+    if (!projects.length) return fail(res, 400, 'There are no team projects in this round');
     const prefs = await ProjectPreference.findAll({ where: { roundId: round.id } });
     const proposals = await ProjectProposal.findAll({ where: { roundId: round.id, status: 'ACTIVE' } });
     const accepted = await ProjectProposalMember.findAll({ where: { roundId: round.id, status: 'ACCEPTED' } });
@@ -461,17 +598,22 @@ const projectController = {
     const { teams, summary } = matchTeams({
       students: [...ids],
       prefs: prefMap,
+      // Anyone who chose anything counts as having responded — including a
+      // student whose only choices were selection projects they did not get.
+      responded: Object.keys(prefMap),
+      balanceBoards: round.balanceBoards !== false,
       proposals: proposals.map((p) => ({
         id: p.id,
         projectId: p.projectId,
         members: [p.proposerId, ...accepted.filter((m) => m.proposalId === p.id).map((m) => m.userId)],
       })),
-      projects: projects.map((p) => ({ id: p.id, domain: p.domain, maxTeams: p.maxTeams })),
+      projects: projects.map((p) => ({ id: p.id, domain: p.domain, board: p.mentorBoard, maxTeams: p.maxTeams })),
       teamSize: round.teamSize,
       minTeamSize: round.minTeamSize,
       teamsPerProject: round.teamsPerProject,
     });
 
+    summary.selected = selected.size;
     const sortIndex = new Map(projects.map((p, i) => [p.id, i]));
     teams.sort((a, b) => sortIndex.get(a.projectId) - sortIndex.get(b.projectId)
       || (a.kind === b.kind ? 0 : a.kind === 'MATCHED' ? -1 : 1));
@@ -502,14 +644,16 @@ const projectController = {
       team = await ProjectTeam.findOne({ where: { id: teamId, roundId: round.id } });
       if (!team) return fail(res, 404, 'Team not found');
     }
+    const wasSelected = team ? await ProjectSelection.findOne({ where: { roundId: round.id, userId } }) : null;
     await sequelize.transaction(async (t) => {
+      if (wasSelected) await wasSelected.destroy({ transaction: t });
       await ProjectTeamMember.destroy({ where: { roundId: round.id, userId }, transaction: t });
       if (team) {
         const pref = await ProjectPreference.findOne({ where: { roundId: round.id, userId, projectId: team.projectId }, transaction: t });
         await ProjectTeamMember.create({ teamId: team.id, roundId: round.id, userId, matchedRank: pref ? pref.rank : 0, proposalId: pref ? pref.proposalId : null }, { transaction: t });
       }
     });
-    res.json({ message: team ? 'Moved' : 'Taken out of their team' });
+    res.json({ message: team ? (wasSelected ? 'Moved — and taken off their selection list' : 'Moved') : 'Taken out of their team' });
   }),
 
   createTeam: handle('createTeam', async (req, res) => {
@@ -517,6 +661,7 @@ const projectController = {
     const round = await loadRound(req.params.id);
     const project = await ProjectItem.findOne({ where: { id: req.body?.projectId, roundId: round.id } });
     if (!project) return fail(res, 400, 'Choose a project');
+    if (isSelection(project)) return fail(res, 400, 'That project is filled by selection, not teams');
     const last = await ProjectTeam.max('number', { where: { roundId: round.id } });
     const team = await ProjectTeam.create({ roundId: round.id, projectId: project.id, number: (last || 0) + 1, kind: 'MANUAL' });
     res.status(201).json({ team: { id: team.id, projectId: team.projectId, number: team.number, kind: team.kind, members: [] } });
@@ -528,6 +673,7 @@ const projectController = {
     if (!team) return fail(res, 404, 'Team not found');
     const project = await ProjectItem.findOne({ where: { id: req.body?.projectId, roundId: team.roundId } });
     if (!project) return fail(res, 400, 'Choose a project');
+    if (isSelection(project)) return fail(res, 400, 'That project is filled by selection, not teams');
     await sequelize.transaction(async (t) => {
       await team.update({ projectId: project.id }, { transaction: t });
       const members = await ProjectTeamMember.findAll({ where: { teamId: team.id }, transaction: t });
@@ -650,6 +796,7 @@ const projectController = {
     requireOpen(round);
     const project = await ProjectItem.findOne({ where: { id: req.body?.projectId, roundId: round.id } });
     if (!project) return fail(res, 404, 'Project not found');
+    if (isSelection(project)) return fail(res, 400, 'Students for this project are selected on merit — apply on your own instead');
     const invitees = [...new Set((Array.isArray(req.body?.memberIds) ? req.body.memberIds : []).map(String))].filter((id) => id !== req.user.id);
     if (!invitees.length) return fail(res, 400, 'Invite at least one classmate');
     if (invitees.length > round.teamSize - 1) return fail(res, 400, `A team is at most ${round.teamSize}, so invite up to ${round.teamSize - 1} classmates`);
@@ -726,6 +873,7 @@ const projectController = {
     const round = await studentRound(req);
     requireOpen(round);
     const accept = !!req.body?.accept;
+    if (accept && isSelection(await ProjectItem.findByPk(proposal.projectId))) return fail(res, 400, 'This project is now filled by selection — teams cannot be proposed for it');
     await sequelize.transaction(async (t) => {
       const member = await ProjectProposalMember.findOne({ where: { proposalId: proposal.id, userId: req.user.id }, transaction: t, lock: t.LOCK.UPDATE });
       if (!member || member.status !== 'INVITED') throw httpError(400, 'This invitation is no longer open');
@@ -764,7 +912,14 @@ async function studentView(round, userId) {
   const peopleIds = new Set([...proposals.map((p) => p.proposerId), ...members.map((m) => m.userId)]);
 
   let team = null;
+  let selection = null;
   if (round.status === 'PUBLISHED') {
+    const mineSel = await ProjectSelection.findOne({ where: { roundId: round.id, userId } });
+    if (mineSel) {
+      const list = await ProjectSelection.findAll({ where: { projectId: mineSel.projectId } });
+      list.forEach((x) => peopleIds.add(x.userId));
+      selection = { projectId: mineSel.projectId, members: list.map((x) => x.userId) };
+    }
     const membership = await ProjectTeamMember.findOne({ where: { roundId: round.id, userId } });
     if (membership) {
       const t = await ProjectTeam.findByPk(membership.teamId);
@@ -807,6 +962,7 @@ async function studentView(round, userId) {
       };
     }).filter((p) => p.isProposer || ['INVITED', 'ACCEPTED'].includes(p.myStatus)),
     team: team ? { ...team, members: team.members.map((id) => person(id, true)) } : null,
+    selection: selection ? { ...selection, members: selection.members.map((id) => person(id, true)) } : null,
   };
 }
 

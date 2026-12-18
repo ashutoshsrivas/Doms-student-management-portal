@@ -75,7 +75,7 @@ export default function StudentProjects() {
 }
 
 function RoundView({ data, onChange }: { data: StudentRound; onChange: (d: StudentRound) => void }) {
-  const { round, projects, preferences, proposals, team } = data;
+  const { round, projects, preferences, proposals, team, selection } = data;
   const [busy, setBusy] = useState(false);
   const [proposeFor, setProposeFor] = useState<{ project: Project; proposal?: StudentProposal } | null>(null);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
@@ -152,7 +152,8 @@ function RoundView({ data, onChange }: { data: StudentRound; onChange: (d: Stude
 
       {/* Published team */}
       {round.status === 'PUBLISHED' && (
-        team ? <TeamCard team={team} project={projectById.get(team.projectId)} rank={preferences.find((p) => p.projectId === team.projectId)?.rank} />
+        selection ? <SelectionCard selection={selection} project={projectById.get(selection.projectId)} />
+        : team ? <TeamCard team={team} project={projectById.get(team.projectId)} rank={preferences.find((p) => p.projectId === team.projectId)?.rank} />
           : <p className="rounded-2xl border border-gray-200 bg-white p-5 text-sm text-gray-600">You have not been placed in a team. Please contact the programme office.</p>
       )}
 
@@ -209,7 +210,9 @@ function RoundView({ data, onChange }: { data: StudentRound; onChange: (d: Stude
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-gray-900">{project?.code} · {project?.title}</p>
                       <p className="mt-0.5 text-xs text-gray-500">
-                        {proposal ? (proposal.isProposer ? 'Your proposed team' : `Team proposed by ${proposal.proposer.name}`) : 'Your own choice'}
+                        {project?.selectionMode === 'SELECTION'
+                          ? 'Application — students for this project are selected on merit'
+                          : proposal ? (proposal.isProposer ? 'Your proposed team' : `Team proposed by ${proposal.proposer.name}`) : 'Your own choice'}
                       </p>
                       {proposal && <MemberChips proposal={proposal} />}
                     </div>
@@ -351,6 +354,7 @@ function ProjectCard({ project, data, busy, onAdd, onPropose }: {
   const pref = preferences.find((x) => x.projectId === project.id);
   const full = preferences.length >= round.preferenceCount;
   const canChoose = round.isOpen;
+  const selectionOnly = project.selectionMode === 'SELECTION';
   const detail: [string, string | null][] = [
     ['Problem statement and objectives', project.problem],
     ['Expected output', project.expectedOutput],
@@ -363,6 +367,11 @@ function ProjectCard({ project, data, busy, onAdd, onPropose }: {
     <article className={`flex flex-col rounded-2xl border p-5 ${pref ? 'border-blue-300 bg-white ring-1 ring-blue-100' : project.highlighted ? 'border-amber-300 bg-gradient-to-br from-amber-50/80 to-white ring-1 ring-amber-100' : 'border-gray-200 bg-white'}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="rounded-md bg-gray-900 px-1.5 py-0.5 text-[11px] font-bold text-white">{project.code}</span>
+        {project.selectionMode === 'SELECTION' && (
+          <span className="rounded-md bg-violet-600 px-1.5 py-0.5 text-[11px] font-bold text-white" title="Students are selected on merit; no teams">
+            Selection on merit{project.seats ? ` · ${project.seats} seats` : ''}
+          </span>
+        )}
         {project.highlighted && (
           <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-white">
             <FiStar className="h-3 w-3" /> {project.highlightLabel || 'Highlighted'}
@@ -371,7 +380,7 @@ function ProjectCard({ project, data, busy, onAdd, onPropose }: {
         {domainsOf(project.domain).slice(0, 3).map((d) => (
           <span key={d} className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">{d}</span>
         ))}
-        {pref && <span className="ml-auto rounded-full bg-blue-600 px-2.5 py-0.5 text-[11px] font-bold text-white">Your {ordinal(pref.rank)} choice</span>}
+          {pref && <span className="ml-auto rounded-full bg-blue-600 px-2.5 py-0.5 text-[11px] font-bold text-white">{selectionOnly ? `Applied · ${ordinal(pref.rank)} choice` : `Your ${ordinal(pref.rank)} choice`}</span>}
       </div>
       <h3 className="mt-2 font-bold leading-snug text-gray-900">{project.title}</h3>
       {project.problem && (
@@ -393,13 +402,15 @@ function ProjectCard({ project, data, busy, onAdd, onPropose }: {
         </button>
         {canChoose && !pref && (
           <div className="ml-auto flex gap-2">
-            <button type="button" className={ghost} disabled={busy || full} title={full ? 'You already have all your choices' : ''}
-              onClick={() => onPropose(project)}><FiUsers className="h-4 w-4" /> Propose a team</button>
+            {!selectionOnly && (
+              <button type="button" className={ghost} disabled={busy || full} title={full ? 'You already have all your choices' : ''}
+                onClick={() => onPropose(project)}><FiUsers className="h-4 w-4" /> Propose a team</button>
+            )}
             <button type="button" className={primary} disabled={busy || full} title={full ? 'You already have all your choices' : ''}
-              onClick={() => onAdd(project)}><FiPlus className="h-4 w-4" /> Choose</button>
+              onClick={() => onAdd(project)}><FiPlus className="h-4 w-4" /> {selectionOnly ? 'Apply' : 'Choose'}</button>
           </div>
         )}
-        {canChoose && pref && !pref.proposalId && (
+        {canChoose && pref && !pref.proposalId && !selectionOnly && (
           <button type="button" className={`${ghost} ml-auto`} disabled={busy} onClick={() => onPropose(project)}>
             <FiUsers className="h-4 w-4" /> Turn into a team
           </button>
@@ -516,6 +527,26 @@ function ProposeDialog({ roundId, teamSize, project, proposal, onClose, onDone }
         </div>
       </div>
     </div>
+  );
+}
+
+function SelectionCard({ selection, project }: { selection: NonNullable<StudentRound['selection']>; project?: Project }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-indigo-50 p-5 sm:p-6">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-bold text-white"><FiAward className="h-3.5 w-3.5" /> You have been selected</span>
+      <h2 className="mt-3 text-xl font-bold text-gray-900">{project?.code} · {project?.title}</h2>
+      {project?.domain && <p className="mt-1 text-sm text-gray-500">{project.domain}</p>}
+      <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-gray-500">Selected students</h3>
+      <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+        {selection.members.map((m) => (
+          <li key={m.id} className="rounded-xl bg-white px-4 py-3">
+            <p className="text-sm font-semibold text-gray-900">{m.name}</p>
+            <p className="text-xs text-gray-500">{m.registrationNumber}</p>
+            {m.email && <a href={`mailto:${m.email}`} className="text-xs text-blue-600 hover:underline">{m.email}</a>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
