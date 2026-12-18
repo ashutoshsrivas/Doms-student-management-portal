@@ -1069,6 +1069,11 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
         </div>
       </div>
       {round.status === 'PUBLISHED' && <p className="rounded-xl bg-blue-50 px-4 py-2.5 text-sm text-blue-800">Teams are published. Unpublish to change them.</p>}
+      {data.teams.some((t) => projectById.get(t.projectId)?.selectionMode === 'SELECTION') && (
+        <p className="rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          Some teams are on projects that are now filled by selection. Click <b>Make teams again</b> to rebuild the teams without them.
+        </p>
+      )}
 
       {summary && data.teams.length > 0 && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

@@ -189,15 +189,18 @@ async function withdrawProposal(proposal, t) {
 }
 
 // Switch a project between teams and staff selection. Refused when it would
-// strand people: teams already on it, or students already selected for it.
+// strand people: published teams on it, or students already selected for it.
 // Team proposals for a project that becomes selection-only are withdrawn;
 // everyone keeps the project as their own choice (now an application).
 async function setMode(project, mode, t) {
   const next = mode === 'SELECTION' ? 'SELECTION' : 'TEAM';
   if ((project.selectionMode || 'TEAM') === next) return;
   if (next === 'SELECTION') {
-    const teams = await ProjectTeam.count({ where: { projectId: project.id }, transaction: t });
-    if (teams) throw httpError(400, `${project.code} already has teams — move them to other projects first`);
+    // Draft teams already on the project stay until teams are made again
+    // (the Teams tab says so); published teams cannot be pulled from under
+    // students.
+    const round = await ProjectRound.findByPk(project.roundId, { transaction: t });
+    if (round && round.status === 'PUBLISHED') throw httpError(400, 'Unpublish the teams before changing how this project is filled');
     const proposals = await ProjectProposal.findAll({ where: { projectId: project.id, status: 'ACTIVE' }, transaction: t });
     for (const p of proposals) await withdrawProposal(p, t);
   } else {
