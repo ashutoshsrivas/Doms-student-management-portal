@@ -76,6 +76,18 @@ const MediaView = ({ media, small }: { media: Media; small?: boolean }) => (
   </div>
 );
 
+// Held in this tab only, while the responder goes to sign in and comes back.
+const passKey = (slug: string) => `form-pass:${slug}`;
+const readPass = (slug: string) => {
+  try { return sessionStorage.getItem(passKey(slug)); } catch { return null; }
+};
+const keepPass = (slug: string, pass: string | null) => {
+  try {
+    if (pass) sessionStorage.setItem(passKey(slug), pass);
+    else sessionStorage.removeItem(passKey(slug));
+  } catch { /* storage blocked: they scan the code again */ }
+};
+
 export default function FillFormPage() {
   const params = useParams<{ slug: string }>();
   const slug = String(params?.slug || '');
@@ -118,19 +130,26 @@ export default function FillFormPage() {
       qrToken.current = search.get('k');
       const query: Record<string, string> = {};
       if (qrToken.current) query.k = qrToken.current;
+      // The code scanned before signing in has rotated by the time they are
+      // back; the pass kept from that scan still lets them in.
+      const keptPass = readPass(slug);
+      if (keptPass) query.pass = keptPass;
       const res = await apiClient.get(`/f/${encodeURIComponent(slug)}`, { params: query });
       setData(res.data);
       setEntryPass(res.data.entryPass || null);
+      keepPass(slug, null);
       setLoginRequired(false);
     } catch (e: unknown) {
-      const err = e as { response?: { status?: number; data?: { loginRequired?: boolean; qrExpired?: boolean; message?: string; title?: string } } };
+      const err = e as { response?: { status?: number; data?: { loginRequired?: boolean; qrExpired?: boolean; message?: string; title?: string; entryPass?: string | null } } };
       if (err.response?.data?.qrExpired) {
         setQrExpired({
           title: err.response.data.title,
           message: err.response.data.message || 'This QR code has expired.',
         });
-      } else if (err.response?.data?.loginRequired) setLoginRequired(true);
-      else setLoadError(err.response?.data?.message || 'This form could not be loaded.');
+      } else if (err.response?.data?.loginRequired) {
+        keepPass(slug, err.response.data.entryPass || null);
+        setLoginRequired(true);
+      } else setLoadError(err.response?.data?.message || 'This form could not be loaded.');
     } finally {
       setLoading(false);
     }

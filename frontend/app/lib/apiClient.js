@@ -59,6 +59,10 @@ apiClient.interceptors.response.use(
       } catch (refreshError) {
         Cookie.remove('token');
         Cookie.remove('refreshToken');
+        // A private form (/f/…) shows its own sign-in prompt, whose link
+        // brings the person back to the form. Sending them to the bare login
+        // page here would drop them on their dashboard instead.
+        if (error.response?.data?.loginRequired) return Promise.reject(error);
         if (typeof window !== 'undefined') {
           window.location.href = '/auth/login';
         }

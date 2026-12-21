@@ -398,14 +398,9 @@ exports.update = async (req, res, next) => {
       patch.description = String(req.body.description || '').trim().slice(0, 5000) || null;
     }
     if (req.body?.audience !== undefined) {
-      const next_ = req.body.audience === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE';
-      // Switching after people have answered would make the collected rows
-      // mean something different, so that stays locked.
-      const answered = await FormResponse.count({ where: { formId: form.id } });
-      if (answered && next_ !== form.audience) {
-        return res.status(400).json({ message: 'This form already has responses — public/private cannot be switched now' });
-      }
-      patch.audience = next_;
+      // Allowed after people have answered too: rows already collected keep
+      // the name and account they were saved with; only new ones differ.
+      patch.audience = req.body.audience === 'PUBLIC' ? 'PUBLIC' : 'PRIVATE';
     }
     for (const key of ['collectLocation', 'collectDevice', 'locationRequired', 'oneResponsePerUser', 'requireQrToken']) {
       if (req.body?.[key] !== undefined) patch[key] = !!req.body[key];
@@ -776,6 +771,7 @@ exports.publicGet = async (req, res, next) => {
           loginRequired: true,
           title: form.title,
           message: 'Sign in to fill this form.',
+          entryPass,
         });
       }
       const autofill = await autofillFor(user);

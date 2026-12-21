@@ -462,7 +462,7 @@ function Content() {
     );
   }
 
-  const locked = (form.responseCount ?? 0) > 0;
+  const answered = form.responseCount ?? 0;
   const requiredCount = fields.filter((f) => f.required).length;
 
   return (
@@ -780,10 +780,10 @@ function Content() {
         <div className="min-w-0 space-y-4">
           <div className="space-y-3 rounded-2xl border border-gray-200 bg-white p-5">
             <h2 className="text-sm font-bold text-gray-900">Who can fill it</h2>
-            {locked && (
+            {answered > 0 && (
               <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
                 <FiAlertCircle className="mt-0.5 h-3.5 w-3.5 flex-none" />
-                Locked — this form already has responses, and switching would change what they mean.
+                {`This form already has ${answered} response${answered === 1 ? '' : 's'}. You can still switch: existing responses are kept as they are, and the change applies to new responses once you save.`}
               </p>
             )}
             <div className="space-y-2">
@@ -794,11 +794,10 @@ function Content() {
                 <button
                   key={opt.value}
                   type="button"
-                  disabled={locked}
                   onClick={() => patch({ audience: opt.value })}
                   className={`flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
                     form.audience === opt.value ? 'border-indigo-400 bg-indigo-50/60' : 'border-gray-200 hover:bg-gray-50'
-                  } ${locked ? 'cursor-not-allowed opacity-60' : ''}`}
+                  }`}
                 >
                   <span className={`mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-lg ${form.audience === opt.value ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-500'}`}>
                     {opt.icon}
