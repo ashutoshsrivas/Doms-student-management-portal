@@ -12,6 +12,7 @@ import {
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import SwapPanel from './SwapPanel';
+import TeamSpace from './TeamSpace';
 import {
   StudentRound, Project, StudentProposal, Person, MemberStatus,
   STATUS_LABEL, STATUS_TONE, ordinal, domainsOf, errorOf, fmtDateTime,
@@ -155,6 +156,7 @@ function RoundView({ data, onChange, onRefresh }: { data: StudentRound; onChange
         : team ? <TeamCard team={team} project={projectById.get(team.projectId)} rank={preferences.find((p) => p.projectId === team.projectId)?.rank} />
           : <p className="rounded-2xl border border-gray-200 bg-white p-5 text-sm text-gray-600">You have not been placed in a team. Please contact the programme office.</p>
       )}
+      {round.status === 'PUBLISHED' && !selection && team && <TeamSpace roundId={round.id} />}
       {round.status === 'PUBLISHED' && !selection && <SwapPanel data={data} onRefresh={onRefresh} />}
 
       {/* Invitations */}
@@ -555,6 +557,7 @@ function TeamCard({ team, project, rank }: { team: NonNullable<StudentRound['tea
     <section className="overflow-hidden rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50 to-indigo-50 p-5 sm:p-6">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white"><FiAward className="h-3.5 w-3.5" /> Team {team.number}</span>
+        {team.board && <span className="rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white">Board {team.board}</span>}
         {rank ? <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-blue-700">Your {ordinal(rank)} choice</span> : null}
       </div>
       <h2 className="mt-3 text-xl font-bold text-gray-900">{project?.code} · {project?.title}</h2>

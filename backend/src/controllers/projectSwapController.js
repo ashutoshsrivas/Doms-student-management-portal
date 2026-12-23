@@ -8,14 +8,14 @@
 const { Op } = require('sequelize');
 const {
   sequelize, ProjectRound, ProjectItem, ProjectPreference, ProjectTeam, ProjectTeamMember,
-  ProjectSelection, ProjectBoardMember, ProjectSwap, AcademicSession, User,
+  ProjectSelection, ProjectBoardMember, ProjectSwap, ProjectBoardPost, ProjectMark, ProjectTeamMessage, AcademicSession, User,
 } = require('../models');
 const { _h } = require('./projectController');
 
-const { canManage, fullName, text, fail, handle, httpError, cohort, loadRound, studentRound, staffProject, isSelection } = _h;
+const { json, canManage, fullName, text, fail, handle, httpError, cohort, loadRound, studentRound, staffProject, isSelection } = _h;
 
-const FACULTY_ROLES = ['FACULTY', 'CHAIR_HEAD', 'MENTOR'];
-const canView = (user) => canManage(user) || FACULTY_ROLES.includes(user.role);
+// Every staff account can see the published teams; students cannot.
+const canView = (user) => !!user && user.role !== 'STUDENT';
 const OPEN = ['REQUESTED', 'ACCEPTED'];
 const sameBoard = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const boardOf = (team, project) => (team?.board || project?.mentorBoard || '').trim() || null;
@@ -70,6 +70,8 @@ async function shapeSwaps(swaps) {
     targetBoard: s.targetBoard,
     requesterBoardBy: s.requesterBoardBy ? (who.get(s.requesterBoardBy)?.name || 'Staff') : null,
     targetBoardBy: s.targetBoardBy ? (who.get(s.targetBoardBy)?.name || 'Staff') : null,
+    requesterBoardAt: s.requesterBoardAt,
+    targetBoardAt: s.targetBoardAt,
     decidedBy: s.decidedBy ? (who.get(s.decidedBy)?.name || 'Staff') : null,
   }));
 }
@@ -231,8 +233,14 @@ const projectSwapController = {
       const students = new Map((await cohort(round.academicSessionId)).map((s) => [s.id, s]));
       const extra = await people([...members.map((m) => m.userId), ...selections.map((x) => x.userId)].filter((id) => !students.has(id)));
       const person = (id) => students.get(id) || { ...(extra.get(id) || { id, name: 'Student', registrationNumber: '' }), section: '' };
-      const swaps = await ProjectSwap.findAll({ where: { roundId: round.id, status: { [Op.in]: ['ACCEPTED', 'DONE', 'REJECTED'] } }, order: [['updatedAt', 'DESC']] });
+      const swaps = await ProjectSwap.findAll({ where: { roundId: round.id }, order: [['updatedAt', 'DESC']] });
       const shaped = await shapeSwaps(swaps);
+      const posts = await ProjectBoardPost.findAll({ where: { roundId: round.id }, order: [['createdAt', 'DESC']] });
+      const authors = await people(posts.map((p) => p.authorId));
+      const marks = await ProjectMark.findAll({ where: { roundId: round.id }, attributes: ['teamId', 'facultyId', 'studentId'] });
+      const msgCounts = await ProjectTeamMessage.findAll({
+        where: { roundId: round.id }, attributes: ['teamId', [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['teamId'], raw: true,
+      });
       out.push({
         round: { id: round.id, title: round.title, sessionName: session?.name || '', swapsOpen: !!round.swapsOpen, teamSize: round.teamSize },
         myBoards,
@@ -244,6 +252,19 @@ const projectSwapController = {
         }),
         lists: projects.filter(isSelection).map((p) => ({ projectId: p.id, members: selections.filter((x) => x.projectId === p.id).map((x) => person(x.userId)) })),
         swaps: shaped.map((s, i) => ({ ...s, canApprove: swaps[i].status === 'ACCEPTED' ? approvalsFor(swaps[i], req.user, myBoards) : [] })),
+        posts: posts.map((p) => ({
+          id: p.id, board: p.board, teamId: p.teamId, kind: p.kind, title: p.title, body: p.body, link: p.link,
+          meetingAt: p.meetingAt, createdAt: p.createdAt, author: authors.get(p.authorId)?.name || 'Staff',
+          canDelete: admin || p.authorId === req.user.id,
+        })),
+        rubric: json(round.rubric, []),
+        // Per team: how many faculty have marked it, and whether I have.
+        assessed: Object.fromEntries(teams.map((t) => {
+          const mine = marks.filter((x) => x.teamId === t.id);
+          return [t.id, { faculty: new Set(mine.map((x) => x.facultyId)).size, byMe: mine.some((x) => x.facultyId === req.user.id) }];
+        })),
+        messages: Object.fromEntries(msgCounts.map((c) => [c.teamId, Number(c.n)])),
+        chatOpen: round.chatOpen !== false,
       });
     }
     res.json({ rounds: out });
@@ -405,6 +426,8 @@ async function studentSwaps(round, userId) {
     requesterBoardBy: undefined,
     targetBoardBy: undefined,
     decidedBy: undefined,
+    requesterBoardAt: undefined,
+    targetBoardAt: undefined,
     approvals: { requester: !!swaps[i].requesterBoardBy, target: !!swaps[i].targetBoardBy },
   }));
 }
@@ -412,3 +435,6 @@ async function studentSwaps(round, userId) {
 module.exports = projectSwapController;
 module.exports.studentSwaps = studentSwaps;
 module.exports.boardOf = boardOf;
+module.exports.canView = canView;
+module.exports.boardsOfUser = boardsOfUser;
+module.exports.sameBoard = sameBoard;

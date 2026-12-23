@@ -56,14 +56,24 @@ export type StudentRound = {
     teamSize: number;
     preferenceCount: number;
     swapsOpen?: boolean;
+    chatOpen?: boolean;
   };
   projects: Project[];
   preferences: Preference[];
   proposals: StudentProposal[];
-  team: { id: string; number: number; projectId: string; members: Person[] } | null;
+  team: { id: string; number: number; projectId: string; board: string | null; members: Person[] } | null;
   selection: { projectId: string; members: Person[] } | null;
   swaps?: Swap[];
 };
+
+export type Criterion = { id: string; name: string; max: number; description?: string | null };
+
+export type BoardPost = {
+  id: string; board: string; teamId: string | null; kind: 'MEETING' | 'NOTICE'; title: string; body: string | null;
+  link: string | null; meetingAt: string | null; createdAt: string; author?: string; canDelete?: boolean;
+};
+
+export type ChatMessage = { id: string; userId: string; name: string; mine: boolean; body: string | null; hidden: boolean; createdAt: string };
 
 export type SwapStatus = 'REQUESTED' | 'ACCEPTED' | 'DONE' | 'DECLINED' | 'CANCELLED' | 'REJECTED' | 'VOID';
 export type SwapTeam = { id: string; number: number; projectId: string; projectCode: string; projectTitle: string };
@@ -85,6 +95,9 @@ export type Swap = {
   targetBoard?: string | null;
   requesterBoardBy?: string | null;
   targetBoardBy?: string | null;
+  requesterBoardAt?: string | null;
+  targetBoardAt?: string | null;
+  respondedAt?: string | null;
   decidedBy?: string | null;
   canApprove?: ('requester' | 'target')[];
 };
@@ -140,6 +153,8 @@ export type StaffRound = {
   teamsPerProject: number | null;
   balanceBoards: boolean;
   swapsOpen?: boolean;
+  chatOpen?: boolean;
+  rubric?: Criterion[];
   closesAt: string | null;
   matchedAt: string | null;
   matchSummary: MatchSummary | null;

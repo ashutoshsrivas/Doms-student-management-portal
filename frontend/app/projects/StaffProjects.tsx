@@ -14,7 +14,7 @@ import {
 import apiClient from '@/app/lib/apiClient';
 import { SwapList } from './BoardView';
 import {
-  StaffRound, ManageData, StaffProject, Team, RoundStatus, Swap,
+  StaffRound, ManageData, StaffProject, Team, RoundStatus, Swap, Criterion,
   STATUS_LABEL, STATUS_TONE, ordinal, errorOf, fmtDateTime,
 } from './types';
 
@@ -190,7 +190,7 @@ function RoundForm({ sessions, round, onClose, onSaved }: {
   );
 }
 
-type Tab = 'projects' | 'responses' | 'selections' | 'teams' | 'boards';
+type Tab = 'projects' | 'responses' | 'selections' | 'teams' | 'boards' | 'assess';
 
 function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
   roundId: string; sessions: Session[]; onRoundsChanged: (select?: string) => void; onDeleted: () => void;
@@ -317,6 +317,7 @@ function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
           ...(data.projects.some((p) => p.selectionMode === 'SELECTION') ? [['selections', `Selections (${data.selections.length})`]] : []),
           ['teams', `Teams (${data.teams.length})`],
           ['boards', 'Boards & swaps'],
+          ['assess', 'Assessment'],
         ] as [Tab, string][]).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${tab === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}>{l}</button>
@@ -328,6 +329,7 @@ function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
       {tab === 'selections' && <SelectionsTab data={data} reload={load} />}
       {tab === 'teams' && <TeamsTab data={data} reload={load} />}
       {tab === 'boards' && <BoardsTab data={data} reload={load} />}
+      {tab === 'assess' && <AssessTab data={data} reload={load} />}
     </div>
   );
 }
@@ -1016,7 +1018,9 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
   const selected = new Set(data.selections.map((x) => x.userId));
   const unplaced = data.students.filter((s) => !placed.has(s.id) && !selected.has(s.id));
   const teamProjects = data.projects.filter((p) => p.selectionMode !== 'SELECTION');
-  const editable = round.status === 'CLOSED';
+  // Staff can still change teams after publishing; only re-matching is off.
+  const editable = round.status === 'CLOSED' || round.status === 'PUBLISHED';
+  const published = round.status === 'PUBLISHED';
   const summary = round.matchSummary;
   // Teams per mentor board, as they stand now (after any hand edits).
   const byBoard = new Map<string, number>();
@@ -1178,7 +1182,7 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        {editable && (
+        {editable && !published && (
           <button type="button" className={primary} disabled={busy} onClick={run}>
             {busy ? <FiLoader className="h-4 w-4 animate-spin" /> : <FiShuffle className="h-4 w-4" />} {data.teams.length ? 'Make teams again' : 'Make teams'}
           </button>
@@ -1195,7 +1199,7 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search teams, projects, students" className={`${field} pl-9`} />
         </div>
       </div>
-      {round.status === 'PUBLISHED' && <p className="rounded-xl bg-blue-50 px-4 py-2.5 text-sm text-blue-800">Teams are published. Unpublish to change them.</p>}
+      {published && <p className="rounded-xl bg-blue-50 px-4 py-2.5 text-sm text-blue-800">Teams are published. You can still move students, change a team&apos;s project or board, add or remove teams — students see the change straight away.</p>}
       {data.teams.some((t) => projectById.get(t.projectId)?.selectionMode === 'SELECTION') && (
         <p className="rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
           Some teams are on projects that are now filled by selection. Click <b>Make teams again</b> to rebuild the teams without them.
@@ -1418,10 +1422,12 @@ function BoardsTab({ data, reload }: { data: ManageData; reload: () => Promise<v
             </p>
             {!published && <p className="mt-2 text-sm font-medium text-amber-700">Swaps can be opened once the teams are published.</p>}
           </div>
-          <button type="button" disabled={busy || !published} className={round.swapsOpen ? ghost : primary}
-            onClick={() => run(() => apiClient.patch(`/projects/rounds/${round.id}`, { swapsOpen: !round.swapsOpen }).then(() => ({ data: { message: round.swapsOpen ? 'Swaps closed to new requests' : 'Students can now ask to swap' } })), reload)}>
-            {round.swapsOpen ? <><FiLock className="h-4 w-4" /> Close swaps</> : <><FiUnlock className="h-4 w-4" /> Open swaps to students</>}
-          </button>
+          <div className="flex flex-col gap-2">
+            <Toggle on={!!round.swapsOpen} disabled={busy || !published} label="Swapping"
+              onChange={(v) => run(() => apiClient.patch(`/projects/rounds/${round.id}`, { swapsOpen: v }).then(() => ({ data: { message: v ? 'Swapping turned on — students can ask to swap' : 'Swapping turned off' } })), reload)} />
+            <Toggle on={round.chatOpen !== false} disabled={busy || !published} label="Team chat"
+              onChange={(v) => run(() => apiClient.patch(`/projects/rounds/${round.id}`, { chatOpen: v }).then(() => ({ data: { message: v ? 'Team chat turned on' : 'Team chat turned off — students can read but not send' } })), reload)} />
+          </div>
         </div>
         <div className="mt-4">
           {swaps ? <SwapList swaps={swaps} onDone={() => { load(); reload(); }} showAll /> : <Spinner />}
@@ -1506,6 +1512,166 @@ function AddFaculty({ board, onClose, onPick }: { board: string; onClose: () => 
           {q.trim().length >= 2 && !hits.length && <li className="px-3 py-2 text-sm text-gray-500">No faculty account matches.</li>}
         </ul>
       </div>
+    </div>
+  );
+}
+
+function Toggle({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)}
+      className="inline-flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-50">
+      {label}
+      <span className={`inline-flex items-center gap-2 text-xs ${on ? 'text-emerald-700' : 'text-gray-500'}`}>
+        {on ? 'On' : 'Off'}
+        <span className={`relative h-5 w-9 rounded-full transition ${on ? 'bg-emerald-500' : 'bg-gray-300'}`}>
+          <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${on ? 'left-[18px]' : 'left-0.5'}`} />
+        </span>
+      </span>
+    </button>
+  );
+}
+
+// The rubric faculty mark against, and the averaged results.
+type Results = {
+  rubric: Criterion[];
+  max: number;
+  teams: {
+    id: string; number: number; projectCode: string; projectTitle: string; board: string | null; average: number | null;
+    students: {
+      id: string; name: string; registrationNumber: string; section: string; assessors: number; final: number | null;
+      criteria: Record<string, number | null>;
+      marks: { facultyId: string; faculty: string; scores: Record<string, number>; total: number; complete: boolean; comment: string }[];
+    }[];
+  }[];
+};
+function AssessTab({ data, reload }: { data: ManageData; reload: () => Promise<void> }) {
+  const { round } = data;
+  const [rows, setRows] = useState<{ id: string; name: string; max: string; description: string }[]>(
+    () => (round.rubric || []).map((c) => ({ id: c.id, name: c.name, max: String(c.max), description: c.description || '' })),
+  );
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<Results | null>(null);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+  const loadResults = useCallback(() => apiClient.get(`/projects/rounds/${round.id}/results`).then(({ data: d }) => setRes(d))
+    .catch((e) => toast.error(errorOf(e, 'Could not load results'))), [round.id]);
+   
+  useEffect(() => { loadResults(); }, [loadResults]);
+
+  const marked = res ? res.teams.filter((t) => t.students.some((s) => s.assessors > 0)).length : 0;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.put(`/projects/rounds/${round.id}/rubric`, { criteria: rows.map((x) => ({ ...x, max: Number(x.max) })) });
+      toast.success(r.message);
+      setRows(r.rubric.map((c: Criterion) => ({ id: c.id, name: c.name, max: String(c.max), description: c.description || '' })));
+      await reload();
+      await loadResults();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not save the rubric'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const exportResults = () => {
+    if (!res) return;
+    const students = res.teams.flatMap((t) => t.students.map((s) => ({ t, s })));
+    const main = students.map(({ t, s }) => ({
+      Team: t.number, Project: `${t.projectCode} ${t.projectTitle}`, Board: t.board || '', Student: s.name, 'Reg no': s.registrationNumber, Section: s.section,
+      ...Object.fromEntries(res.rubric.map((c) => [`${c.name} (/${c.max}, avg)`, s.criteria[c.id] ?? ''])),
+      [`Final (/${res.max}, avg)`]: s.final ?? '', 'Faculty who marked': s.assessors, 'Team average': t.average ?? '',
+    }));
+    const detail = students.flatMap(({ t, s }) => s.marks.map((mk) => ({
+      Team: t.number, Project: t.projectCode, Board: t.board || '', Student: s.name, 'Reg no': s.registrationNumber, Faculty: mk.faculty,
+      ...Object.fromEntries(res.rubric.map((c) => [`${c.name} (/${c.max})`, mk.scores[c.id] ?? ''])),
+      Total: mk.total, Complete: mk.complete ? 'Yes' : 'No', Comment: mk.comment,
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(main), 'Final marks');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detail), 'Marks by faculty');
+    XLSX.writeFile(wb, `${round.title.replace(/[^a-z0-9]+/gi, '-')}-assessment.xlsx`);
+  };
+  const term = q.trim().toLowerCase();
+  const teams = (res?.teams || []).filter((t) => !term || `${t.projectCode} ${t.projectTitle} team ${t.number} board ${t.board}`.toLowerCase().includes(term)
+    || t.students.some((s) => `${s.name} ${s.registrationNumber}`.toLowerCase().includes(term)));
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+        <h3 className="text-base font-bold text-gray-900">Rubric</h3>
+        <p className="mt-1 text-sm text-gray-600">Faculty mark each student on these criteria. Students never see marks. A student&apos;s final mark is the average of all faculty who marked them; a team&apos;s mark is the average of its students.</p>
+        <div className="mt-4 space-y-2">
+          {rows.map((r, i) => (
+            <div key={r.id || i} className="grid gap-2 sm:grid-cols-[1fr_110px_1.4fr_auto]">
+              <input className={field} placeholder="Criterion, e.g. Presentation" value={r.name} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <input className={field} inputMode="decimal" placeholder="Max marks" value={r.max} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, max: e.target.value } : x)))} />
+              <input className={field} placeholder="What to look for (optional)" value={r.description} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
+              <button type="button" aria-label="Remove criterion" className={ghost} onClick={() => setRows(rows.filter((_, j) => j !== i))}><FiTrash2 className="h-4 w-4" /></button>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" className={ghost} onClick={() => setRows([...rows, { id: '', name: '', max: '10', description: '' }])}><FiPlus className="h-4 w-4" /> Add criterion</button>
+          <span className="text-sm text-gray-500">Total {rows.reduce((n, r) => n + (Number(r.max) || 0), 0)} marks</span>
+          <button type="button" className={`${primary} ml-auto`} disabled={busy} onClick={save}>{busy && <FiLoader className="h-4 w-4 animate-spin" />} Save rubric</button>
+        </div>
+        {marked > 0 && <p className="mt-2 text-xs text-amber-700">Marks already given are kept. A criterion you remove no longer counts; one you add starts blank.</p>}
+      </section>
+
+      <section className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-gray-900">Results</h3>
+            {res && <p className="mt-1 text-sm text-gray-500">{marked} of {res.teams.length} teams have marks · out of {res.max}</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <div className="relative min-w-[200px]">
+              <FiSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className={`${field} pl-9`} />
+            </div>
+            <button type="button" className={ghost} disabled={!res} onClick={exportResults}><FiDownload className="h-4 w-4" /> Excel</button>
+          </div>
+        </div>
+        {!res ? <Spinner /> : (
+          <div className="mt-4 space-y-2">
+            {teams.map((t) => (
+              <div key={t.id} className="rounded-xl border border-gray-200">
+                <button type="button" onClick={() => setOpen(open === t.id ? null : t.id)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left">
+                  <span className="rounded-full bg-gray-900 px-2.5 py-0.5 text-xs font-bold text-white">Team {t.number}</span>
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">Board {t.board || '—'}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900">{t.projectCode} · {t.projectTitle}</span>
+                  <span className="text-sm text-gray-600">{t.average !== null ? <>Team avg <b className="text-gray-900">{t.average}</b>/{res.max}</> : 'Not marked'}</span>
+                  {open === t.id ? <FiChevronUp className="h-4 w-4 text-gray-400" /> : <FiChevronDown className="h-4 w-4 text-gray-400" />}
+                </button>
+                {open === t.id && (
+                  <div className="overflow-x-auto border-t border-gray-100 px-4 py-3">
+                    <table className="w-full min-w-[560px] text-sm">
+                      <thead>
+                        <tr className="text-left text-xs text-gray-500">
+                          <th className="py-1 pr-3 font-semibold">Student</th>
+                          {res.rubric.map((c) => <th key={c.id} className="px-2 py-1 font-semibold">{c.name} /{c.max}</th>)}
+                          <th className="px-2 py-1 font-semibold">Final /{res.max}</th>
+                          <th className="px-2 py-1 font-semibold">Marked by</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {t.students.map((s) => (
+                          <tr key={s.id} className="border-t border-gray-100 align-top">
+                            <td className="py-2 pr-3"><p className="font-medium text-gray-900">{s.name}</p><p className="text-xs text-gray-500">{s.registrationNumber}</p></td>
+                            {res.rubric.map((c) => <td key={c.id} className="px-2 py-2">{s.criteria[c.id] ?? '—'}</td>)}
+                            <td className="px-2 py-2 font-semibold text-gray-900">{s.final ?? '—'}</td>
+                            <td className="px-2 py-2 text-xs text-gray-600">{s.marks.map((mk) => `${mk.faculty} (${mk.total})`).join(', ') || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

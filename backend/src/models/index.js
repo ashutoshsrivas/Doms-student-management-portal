@@ -3263,6 +3263,10 @@ const ProjectRound = sequelize.define('ProjectRound', {
   balanceBoards: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   // Once teams are published, students may ask to swap places.
   swapsOpen: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  // Team chat for students once teams are published.
+  chatOpen: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  // Assessment rubric set by staff: [{ id, name, max, description }].
+  rubric: { type: DataTypes.TEXT, allowNull: true },
   closesAt: { type: DataTypes.DATE, allowNull: true },
   matchedAt: { type: DataTypes.DATE, allowNull: true },
   matchSummary: { type: DataTypes.JSON, allowNull: true },
@@ -3477,6 +3481,62 @@ const ProjectSwap = sequelize.define('ProjectSwap', {
   indexes: [{ fields: ['round_id'] }, { fields: ['requester_id'] }, { fields: ['target_id'] }],
 });
 
+// A board's meeting links and notices, for all its teams or one team.
+// Students see them as coming from the board, never from a named faculty.
+const ProjectBoardPost = sequelize.define('ProjectBoardPost', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  board: { type: DataTypes.STRING(60), allowNull: false },
+  teamId: { type: DataTypes.UUID, allowNull: true },
+  // MEETING | NOTICE
+  kind: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'NOTICE' },
+  title: { type: DataTypes.STRING(200), allowNull: false },
+  body: { type: DataTypes.TEXT, allowNull: true },
+  link: { type: DataTypes.STRING(500), allowNull: true },
+  meetingAt: { type: DataTypes.DATE, allowNull: true },
+  authorId: { type: DataTypes.UUID, allowNull: false },
+}, {
+  tableName: 'project_board_posts',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['round_id'] }, { fields: ['team_id'] }],
+});
+
+// Team chat: text only, read by staff.
+const ProjectTeamMessage = sequelize.define('ProjectTeamMessage', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  teamId: { type: DataTypes.UUID, allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  body: { type: DataTypes.TEXT, allowNull: false },
+  hiddenBy: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_team_messages',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['team_id', 'created_at'] }],
+});
+
+// One faculty member's marks for one student, against the round's rubric.
+// Hidden from students. A student's final mark is the average over faculty.
+const ProjectMark = sequelize.define('ProjectMark', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  teamId: { type: DataTypes.UUID, allowNull: false },
+  studentId: { type: DataTypes.UUID, allowNull: false },
+  facultyId: { type: DataTypes.UUID, allowNull: false },
+  scores: { type: DataTypes.TEXT, allowNull: false },
+  comment: { type: DataTypes.TEXT, allowNull: true },
+}, {
+  tableName: 'project_marks',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, name: 'pmark_round_student_faculty', fields: ['round_id', 'student_id', 'faculty_id'] },
+    { fields: ['team_id'] },
+  ],
+});
+
 ProjectItem.belongsTo(ProjectRound, { foreignKey: 'roundId', constraints: false });
 ProjectProposal.hasMany(ProjectProposalMember, { foreignKey: 'proposalId', as: 'Members', constraints: false });
 ProjectTeam.hasMany(ProjectTeamMember, { foreignKey: 'teamId', as: 'Members', constraints: false });
@@ -3507,6 +3567,9 @@ module.exports = {
   ProjectRejection,
   ProjectBoardMember,
   ProjectSwap,
+  ProjectBoardPost,
+  ProjectTeamMessage,
+  ProjectMark,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,

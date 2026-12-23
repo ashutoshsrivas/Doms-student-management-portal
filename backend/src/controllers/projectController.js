@@ -117,6 +117,8 @@ const shapeRound = (r, sessionName) => ({
   teamsPerProject: r.teamsPerProject,
   balanceBoards: r.balanceBoards !== false,
   swapsOpen: !!r.swapsOpen,
+  chatOpen: r.chatOpen !== false,
+  rubric: json(r.rubric, []),
   closesAt: r.closesAt,
   matchedAt: r.matchedAt,
   matchSummary: json(r.matchSummary, null),
@@ -287,6 +289,7 @@ const projectController = {
     if ('teamsPerProject' in b) patch.teamsPerProject = int(b.teamsPerProject, 1, 100, null);
     if ('balanceBoards' in b) patch.balanceBoards = !!b.balanceBoards;
     if ('swapsOpen' in b) patch.swapsOpen = !!b.swapsOpen;
+    if ('chatOpen' in b) patch.chatOpen = !!b.chatOpen;
     const sizesChange = ['teamSize', 'minTeamSize', 'preferenceCount'].some((k) => k in b);
     if (sizesChange) {
       const prefs = await ProjectPreference.count({ where: { roundId: round.id } });
@@ -977,7 +980,8 @@ async function studentView(round, userId) {
       const t = await ProjectTeam.findByPk(membership.teamId);
       const mates = await ProjectTeamMember.findAll({ where: { teamId: membership.teamId } });
       mates.forEach((m) => peopleIds.add(m.userId));
-      team = { id: t.id, number: t.number, projectId: t.projectId, members: mates.map((m) => m.userId) };
+      const tp = projects.find((p) => p.id === t.projectId);
+      team = { id: t.id, number: t.number, projectId: t.projectId, board: (t.board || tp?.mentorBoard || '').trim() || null, members: mates.map((m) => m.userId) };
     }
   }
   const users = await User.findAll({ where: { id: { [Op.in]: [...peopleIds] } }, attributes: ['id', 'firstName', 'lastName', 'email', 'registrationNumber'] });
@@ -998,6 +1002,7 @@ async function studentView(round, userId) {
       teamSize: round.teamSize,
       preferenceCount: round.preferenceCount,
       swapsOpen: round.status === 'PUBLISHED' && !!round.swapsOpen,
+      chatOpen: round.status === 'PUBLISHED' && round.chatOpen !== false,
     },
     // Highlighted projects first, otherwise in the staff order.
     projects: [...projects.filter((p) => p.highlighted), ...projects.filter((p) => !p.highlighted)].map(publicProject),
@@ -1024,4 +1029,4 @@ async function studentView(round, userId) {
 module.exports = projectController;
 module.exports._scrub = { scrubNotes, scrubName };
 // Shared with the swap and board controller.
-module.exports._h = { canManage, fullName, text, fail, handle, httpError, cohort, loadRound, studentRound, staffProject, isSelection };
+module.exports._h = { json, canManage, fullName, text, fail, handle, httpError, cohort, loadRound, studentRound, staffProject, isSelection };

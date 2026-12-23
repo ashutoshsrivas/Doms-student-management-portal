@@ -727,6 +727,8 @@ async function start() {
       { table: 'project_rounds', name: 'balance_boards', ddl: 'TINYINT(1) NOT NULL DEFAULT 1' },
       { table: 'project_rounds', name: 'swaps_open', ddl: 'TINYINT(1) NOT NULL DEFAULT 0' },
       { table: 'project_teams', name: 'board', ddl: 'VARCHAR(60) NULL' },
+      { table: 'project_rounds', name: 'chat_open', ddl: 'TINYINT(1) NOT NULL DEFAULT 1' },
+      { table: 'project_rounds', name: 'rubric', ddl: 'TEXT NULL' },
     ]) {
       try {
         await sequelize.query(`ALTER TABLE ${col.table} ADD COLUMN ${col.name} ${col.ddl}`);
