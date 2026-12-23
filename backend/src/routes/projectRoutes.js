@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/projectController');
+const swaps = require('../controllers/projectSwapController');
 const { authenticateToken } = require('../middleware/auth');
 
 router.use(authenticateToken);
@@ -8,6 +9,16 @@ router.use(authenticateToken);
 // Students
 router.get('/my', ctrl.myRounds);
 router.get('/rounds/:id/classmates', ctrl.classmates);
+router.get('/rounds/:id/swap-options', swaps.swapOptions);
+router.post('/rounds/:id/swaps', swaps.requestSwap);
+router.post('/swaps/:swapId/respond', swaps.respondSwap);
+router.post('/swaps/:swapId/cancel', swaps.cancelSwap);
+
+// Faculty (and staff): published teams and swap approvals
+router.get('/board-view', swaps.boardView);
+router.post('/swaps/:swapId/approve', swaps.approveSwap);
+router.post('/swaps/:swapId/reject', swaps.rejectSwap);
+router.get('/faculty-search', swaps.facultySearch);
 router.post('/rounds/:id/preferences', ctrl.addPreference);
 router.put('/rounds/:id/preferences/order', ctrl.reorderPreferences);
 router.delete('/rounds/:id/preferences/:projectId', ctrl.removePreference);
@@ -33,6 +44,12 @@ router.patch('/items/:projectId', ctrl.saveProject);
 router.delete('/items/:projectId', ctrl.deleteProject);
 router.post('/rounds/:id/match', ctrl.runMatching);
 router.post('/rounds/:id/boards/even', ctrl.evenOutBoards);
+router.get('/rounds/:id/board-members', swaps.boards);
+router.post('/rounds/:id/board-members', swaps.addBoardMember);
+router.post('/rounds/:id/board-members/remove', swaps.removeBoardMember);
+router.post('/rounds/:id/board-members/fill', swaps.fillBoards);
+router.get('/rounds/:id/swaps', swaps.roundSwaps);
+router.patch('/teams/:teamId/board', swaps.setTeamBoard);
 router.post('/rounds/:id/move', ctrl.moveStudent);
 router.post('/rounds/:id/teams', ctrl.createTeam);
 router.patch('/teams/:teamId', ctrl.updateTeam);

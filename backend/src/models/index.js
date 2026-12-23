@@ -3261,6 +3261,8 @@ const ProjectRound = sequelize.define('ProjectRound', {
   teamsPerProject: { type: DataTypes.INTEGER, allowNull: true },
   // Spread teams evenly over the projects' mentor boards.
   balanceBoards: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  // Once teams are published, students may ask to swap places.
+  swapsOpen: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   closesAt: { type: DataTypes.DATE, allowNull: true },
   matchedAt: { type: DataTypes.DATE, allowNull: true },
   matchSummary: { type: DataTypes.JSON, allowNull: true },
@@ -3364,6 +3366,8 @@ const ProjectTeam = sequelize.define('ProjectTeam', {
   number: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },
   // MATCHED (from preferences) | NON_RESPONDER | MANUAL
   kind: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'MATCHED' },
+  // The mentor board that looks after this team. Null = its project's board.
+  board: { type: DataTypes.STRING(60), allowNull: true },
 }, {
   tableName: 'project_teams',
   timestamps: true,
@@ -3425,6 +3429,54 @@ const ProjectRejection = sequelize.define('ProjectRejection', {
   ],
 });
 
+// Faculty who sit on a mentor board for a round. They approve swaps that
+// move a student into or out of a team their board looks after.
+const ProjectBoardMember = sequelize.define('ProjectBoardMember', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  board: { type: DataTypes.STRING(60), allowNull: false },
+  userId: { type: DataTypes.UUID, allowNull: false },
+  addedBy: { type: DataTypes.UUID, allowNull: true },
+}, {
+  tableName: 'project_board_members',
+  timestamps: true,
+  underscored: true,
+  indexes: [
+    { unique: true, name: 'pbm_round_board_user', fields: ['round_id', 'board', 'user_id'] },
+    { fields: ['user_id'] },
+  ],
+});
+
+// Two students asking to trade places between their teams. The other student
+// accepts first; then a faculty member from each team's board approves.
+// REQUESTED -> ACCEPTED -> DONE, or DECLINED / CANCELLED / REJECTED / VOID
+// (VOID: one of them changed team before it went through).
+const ProjectSwap = sequelize.define('ProjectSwap', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  requesterId: { type: DataTypes.UUID, allowNull: false },
+  targetId: { type: DataTypes.UUID, allowNull: false },
+  requesterTeamId: { type: DataTypes.UUID, allowNull: false },
+  targetTeamId: { type: DataTypes.UUID, allowNull: false },
+  requesterBoard: { type: DataTypes.STRING(60), allowNull: true },
+  targetBoard: { type: DataTypes.STRING(60), allowNull: true },
+  status: { type: DataTypes.STRING(16), allowNull: false, defaultValue: 'REQUESTED' },
+  message: { type: DataTypes.TEXT, allowNull: true },
+  respondedAt: { type: DataTypes.DATE, allowNull: true },
+  requesterBoardBy: { type: DataTypes.UUID, allowNull: true },
+  requesterBoardAt: { type: DataTypes.DATE, allowNull: true },
+  targetBoardBy: { type: DataTypes.UUID, allowNull: true },
+  targetBoardAt: { type: DataTypes.DATE, allowNull: true },
+  decidedBy: { type: DataTypes.UUID, allowNull: true },
+  decidedAt: { type: DataTypes.DATE, allowNull: true },
+  note: { type: DataTypes.TEXT, allowNull: true },
+}, {
+  tableName: 'project_swaps',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['round_id'] }, { fields: ['requester_id'] }, { fields: ['target_id'] }],
+});
+
 ProjectItem.belongsTo(ProjectRound, { foreignKey: 'roundId', constraints: false });
 ProjectProposal.hasMany(ProjectProposalMember, { foreignKey: 'proposalId', as: 'Members', constraints: false });
 ProjectTeam.hasMany(ProjectTeamMember, { foreignKey: 'teamId', as: 'Members', constraints: false });
@@ -3453,6 +3505,8 @@ module.exports = {
   ProjectTeamMember,
   ProjectSelection,
   ProjectRejection,
+  ProjectBoardMember,
+  ProjectSwap,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,

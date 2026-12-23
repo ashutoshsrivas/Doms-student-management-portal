@@ -55,12 +55,57 @@ export type StudentRound = {
     closesAt: string | null;
     teamSize: number;
     preferenceCount: number;
+    swapsOpen?: boolean;
   };
   projects: Project[];
   preferences: Preference[];
   proposals: StudentProposal[];
-  team: { number: number; projectId: string; members: Person[] } | null;
+  team: { id: string; number: number; projectId: string; members: Person[] } | null;
   selection: { projectId: string; members: Person[] } | null;
+  swaps?: Swap[];
+};
+
+export type SwapStatus = 'REQUESTED' | 'ACCEPTED' | 'DONE' | 'DECLINED' | 'CANCELLED' | 'REJECTED' | 'VOID';
+export type SwapTeam = { id: string; number: number; projectId: string; projectCode: string; projectTitle: string };
+export type Swap = {
+  id: string;
+  status: SwapStatus;
+  message: string | null;
+  note: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  requester: Person | null;
+  target: Person | null;
+  requesterTeam: SwapTeam | null;
+  targetTeam: SwapTeam | null;
+  // Students: whether each side has been approved; staff: board names and who approved.
+  mine?: boolean;
+  approvals?: { requester: boolean; target: boolean };
+  requesterBoard?: string | null;
+  targetBoard?: string | null;
+  requesterBoardBy?: string | null;
+  targetBoardBy?: string | null;
+  decidedBy?: string | null;
+  canApprove?: ('requester' | 'target')[];
+};
+
+export const SWAP_LABEL: Record<SwapStatus, string> = {
+  REQUESTED: 'Waiting for the student',
+  ACCEPTED: 'Waiting for faculty approval',
+  DONE: 'Swapped',
+  DECLINED: 'Declined',
+  CANCELLED: 'Cancelled',
+  REJECTED: 'Not approved',
+  VOID: 'No longer possible',
+};
+export const SWAP_TONE: Record<SwapStatus, string> = {
+  REQUESTED: 'bg-amber-50 text-amber-800',
+  ACCEPTED: 'bg-blue-50 text-blue-700',
+  DONE: 'bg-emerald-50 text-emerald-700',
+  DECLINED: 'bg-gray-100 text-gray-600',
+  CANCELLED: 'bg-gray-100 text-gray-600',
+  REJECTED: 'bg-rose-50 text-rose-700',
+  VOID: 'bg-gray-100 text-gray-600',
 };
 
 export type MatchSummary = {
@@ -94,6 +139,7 @@ export type StaffRound = {
   preferenceCount: number;
   teamsPerProject: number | null;
   balanceBoards: boolean;
+  swapsOpen?: boolean;
   closesAt: string | null;
   matchedAt: string | null;
   matchSummary: MatchSummary | null;
@@ -117,6 +163,7 @@ export type Team = {
   projectId: string;
   number: number;
   kind: 'MATCHED' | 'NON_RESPONDER' | 'MANUAL';
+  board?: string | null;
   members: { userId: string; matchedRank: number | null; proposalId: string | null }[];
 };
 

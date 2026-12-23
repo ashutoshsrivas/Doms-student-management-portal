@@ -11,6 +11,7 @@ import {
   FiPlus, FiSearch, FiUserPlus, FiUsers, FiX, FiTrash2, FiLock, FiAward, FiStar,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
+import SwapPanel from './SwapPanel';
 import {
   StudentRound, Project, StudentProposal, Person, MemberStatus,
   STATUS_LABEL, STATUS_TONE, ordinal, domainsOf, errorOf, fmtDateTime,
@@ -35,13 +36,11 @@ export default function StudentProjects() {
   const [rounds, setRounds] = useState<StudentRound[] | null>(null);
   const [active, setActive] = useState(0);
 
-  const load = useCallback(() => {
-    apiClient.get('/projects/my')
+  const load = useCallback(() => apiClient.get('/projects/my')
       .then(({ data }) => setRounds(data.rounds))
-      .catch((e) => { toast.error(errorOf(e, 'Could not load projects')); setRounds([]); });
-  }, []);
+      .catch((e) => { toast.error(errorOf(e, 'Could not load projects')); setRounds([]); }), []);
   // Fetch on mount; the state is set when the request answers.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
+   
   useEffect(() => { load(); }, [load]);
 
   if (!rounds) return <div className="flex justify-center py-20"><FiLoader className="h-6 w-6 animate-spin text-gray-400" /></div>;
@@ -69,12 +68,12 @@ export default function StudentProjects() {
           ))}
         </div>
       )}
-      <RoundView key={view.round.id} data={view} onChange={replace} />
+      <RoundView key={view.round.id} data={view} onChange={replace} onRefresh={async () => { await load(); }} />
     </div>
   );
 }
 
-function RoundView({ data, onChange }: { data: StudentRound; onChange: (d: StudentRound) => void }) {
+function RoundView({ data, onChange, onRefresh }: { data: StudentRound; onChange: (d: StudentRound) => void; onRefresh: () => Promise<void> }) {
   const { round, projects, preferences, proposals, team, selection } = data;
   const [busy, setBusy] = useState(false);
   const [proposeFor, setProposeFor] = useState<{ project: Project; proposal?: StudentProposal } | null>(null);
@@ -156,6 +155,7 @@ function RoundView({ data, onChange }: { data: StudentRound; onChange: (d: Stude
         : team ? <TeamCard team={team} project={projectById.get(team.projectId)} rank={preferences.find((p) => p.projectId === team.projectId)?.rank} />
           : <p className="rounded-2xl border border-gray-200 bg-white p-5 text-sm text-gray-600">You have not been placed in a team. Please contact the programme office.</p>
       )}
+      {round.status === 'PUBLISHED' && !selection && <SwapPanel data={data} onRefresh={onRefresh} />}
 
       {/* Invitations */}
       {open && invitations.length > 0 && (
@@ -236,8 +236,8 @@ function RoundView({ data, onChange }: { data: StudentRound; onChange: (d: Stude
         </section>
       )}
 
-      {/* Catalogue */}
-      <Catalogue projects={projects} data={data} busy={busy} onAdd={add} onPropose={(project) => setProposeFor({ project })} />
+      {/* Catalogue — once teams are published, students see their own team only */}
+      {round.status !== 'PUBLISHED' && <Catalogue projects={projects} data={data} busy={busy} onAdd={add} onPropose={(project) => setProposeFor({ project })} />}
 
       {proposeFor && (
         <ProposeDialog roundId={round.id} teamSize={round.teamSize} project={proposeFor.project} proposal={proposeFor.proposal}

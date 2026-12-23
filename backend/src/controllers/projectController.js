@@ -116,6 +116,7 @@ const shapeRound = (r, sessionName) => ({
   preferenceCount: r.preferenceCount,
   teamsPerProject: r.teamsPerProject,
   balanceBoards: r.balanceBoards !== false,
+  swapsOpen: !!r.swapsOpen,
   closesAt: r.closesAt,
   matchedAt: r.matchedAt,
   matchSummary: json(r.matchSummary, null),
@@ -285,6 +286,7 @@ const projectController = {
     if ('closesAt' in b) patch.closesAt = b.closesAt ? new Date(b.closesAt) : null;
     if ('teamsPerProject' in b) patch.teamsPerProject = int(b.teamsPerProject, 1, 100, null);
     if ('balanceBoards' in b) patch.balanceBoards = !!b.balanceBoards;
+    if ('swapsOpen' in b) patch.swapsOpen = !!b.swapsOpen;
     const sizesChange = ['teamSize', 'minTeamSize', 'preferenceCount'].some((k) => k in b);
     if (sizesChange) {
       const prefs = await ProjectPreference.count({ where: { roundId: round.id } });
@@ -387,6 +389,7 @@ const projectController = {
         projectId: t.projectId,
         number: t.number,
         kind: t.kind,
+        board: t.board || null,
         members: teamMembers.filter((m) => m.teamId === t.id).map((m) => ({ userId: m.userId, matchedRank: m.matchedRank, proposalId: m.proposalId })),
       })),
     });
@@ -974,7 +977,7 @@ async function studentView(round, userId) {
       const t = await ProjectTeam.findByPk(membership.teamId);
       const mates = await ProjectTeamMember.findAll({ where: { teamId: membership.teamId } });
       mates.forEach((m) => peopleIds.add(m.userId));
-      team = { number: t.number, projectId: t.projectId, members: mates.map((m) => m.userId) };
+      team = { id: t.id, number: t.number, projectId: t.projectId, members: mates.map((m) => m.userId) };
     }
   }
   const users = await User.findAll({ where: { id: { [Op.in]: [...peopleIds] } }, attributes: ['id', 'firstName', 'lastName', 'email', 'registrationNumber'] });
@@ -994,6 +997,7 @@ async function studentView(round, userId) {
       closesAt: round.closesAt,
       teamSize: round.teamSize,
       preferenceCount: round.preferenceCount,
+      swapsOpen: round.status === 'PUBLISHED' && !!round.swapsOpen,
     },
     // Highlighted projects first, otherwise in the staff order.
     projects: [...projects.filter((p) => p.highlighted), ...projects.filter((p) => !p.highlighted)].map(publicProject),
@@ -1012,8 +1016,12 @@ async function studentView(round, userId) {
     }).filter((p) => p.isProposer || ['INVITED', 'ACCEPTED'].includes(p.myStatus)),
     team: team ? { ...team, members: team.members.map((id) => person(id, true)) } : null,
     selection: selection ? { ...selection, members: selection.members.map((id) => person(id, true)) } : null,
+    // Required here rather than at the top: the swap controller requires this file.
+    swaps: await require('./projectSwapController').studentSwaps(round, userId),
   };
 }
 
 module.exports = projectController;
 module.exports._scrub = { scrubNotes, scrubName };
+// Shared with the swap and board controller.
+module.exports._h = { canManage, fullName, text, fail, handle, httpError, cohort, loadRound, studentRound, staffProject, isSelection };

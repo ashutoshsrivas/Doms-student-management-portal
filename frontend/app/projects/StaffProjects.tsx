@@ -9,11 +9,12 @@ import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import {
   FiPlus, FiLoader, FiUpload, FiEdit2, FiTrash2, FiDownload, FiPlay, FiLock, FiUnlock, FiSend,
-  FiEyeOff, FiSearch, FiUsers, FiSettings, FiX, FiShuffle, FiChevronDown, FiChevronUp, FiStar, FiList,
+  FiEyeOff, FiSearch, FiUsers, FiSettings, FiX, FiShuffle, FiChevronDown, FiChevronUp, FiStar, FiList, FiRepeat,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
+import { SwapList } from './BoardView';
 import {
-  StaffRound, ManageData, StaffProject, Team, RoundStatus,
+  StaffRound, ManageData, StaffProject, Team, RoundStatus, Swap,
   STATUS_LABEL, STATUS_TONE, ordinal, errorOf, fmtDateTime,
 } from './types';
 
@@ -189,7 +190,7 @@ function RoundForm({ sessions, round, onClose, onSaved }: {
   );
 }
 
-type Tab = 'projects' | 'responses' | 'selections' | 'teams';
+type Tab = 'projects' | 'responses' | 'selections' | 'teams' | 'boards';
 
 function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
   roundId: string; sessions: Session[]; onRoundsChanged: (select?: string) => void; onDeleted: () => void;
@@ -315,6 +316,7 @@ function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
           ['responses', `Choices (${chosen}/${data.students.length})`],
           ...(data.projects.some((p) => p.selectionMode === 'SELECTION') ? [['selections', `Selections (${data.selections.length})`]] : []),
           ['teams', `Teams (${data.teams.length})`],
+          ['boards', 'Boards & swaps'],
         ] as [Tab, string][]).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${tab === k ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}>{l}</button>
@@ -325,6 +327,7 @@ function RoundManager({ roundId, sessions, onRoundsChanged, onDeleted }: {
       {tab === 'responses' && <ResponsesTab data={data} />}
       {tab === 'selections' && <SelectionsTab data={data} reload={load} />}
       {tab === 'teams' && <TeamsTab data={data} reload={load} />}
+      {tab === 'boards' && <BoardsTab data={data} reload={load} />}
     </div>
   );
 }
@@ -1087,6 +1090,19 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
       setBusy(false);
     }
   };
+  const allBoards = [...new Set(data.projects.map((x) => (x.mentorBoard || '').trim()).filter(Boolean))].sort();
+  const changeBoard = async (team: Team, board: string) => {
+    setBusy(true);
+    try {
+      const { data: r } = await apiClient.patch(`/projects/teams/${team.id}/board`, { board });
+      toast.success(r.message);
+      await reload();
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not change the board'));
+    } finally {
+      setBusy(false);
+    }
+  };
   const dropTeam = async (team: Team) => {
     setBusy(true);
     try {
@@ -1290,7 +1306,18 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
               ) : (
                 <p className="mt-2 text-sm font-semibold text-gray-900">{p?.code} · {p?.title}</p>
               )}
-              {p?.facultyName && <p className="mt-1 text-xs text-gray-500">{p.facultyName}{p.mentorBoard ? ` · Board ${p.mentorBoard}` : ''}</p>}
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                {p?.facultyName && <span>{p.facultyName}</span>}
+                <label className="inline-flex items-center gap-1">
+                  Board
+                  <select className="rounded-lg border border-gray-200 bg-white px-1.5 py-0.5 text-xs font-semibold text-gray-800" disabled={busy}
+                    value={t.board || p?.mentorBoard || ''} onChange={(e) => changeBoard(t, e.target.value)}>
+                    {!(t.board || p?.mentorBoard) && <option value="">—</option>}
+                    {allBoards.map((b) => <option key={b} value={b}>{b}{b === p?.mentorBoard ? ' (project)' : ''}</option>)}
+                  </select>
+                </label>
+                {t.board && t.board !== p?.mentorBoard && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">moved from {p?.mentorBoard || '—'}</span>}
+              </div>
               <ul className="mt-3 space-y-1.5">
                 {t.members.map((m) => {
                   const s = data.people[m.userId];
@@ -1335,5 +1362,150 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
         </div>
       )}
     </section>
+  );
+}
+
+// Which faculty sit on each mentor board (they approve swaps), whether
+// students may ask to swap, and every swap request in the round.
+type BoardMembers = { board: string; members: { userId: string; name: string; email: string; role: string }[] }[];
+function BoardsTab({ data, reload }: { data: ManageData; reload: () => Promise<void> }) {
+  const { round } = data;
+  const [boards, setBoards] = useState<BoardMembers | null>(null);
+  const [swaps, setSwaps] = useState<Swap[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [b, s] = await Promise.all([
+        apiClient.get(`/projects/rounds/${round.id}/board-members`),
+        apiClient.get(`/projects/rounds/${round.id}/swaps`),
+      ]);
+      setBoards(b.data.boards);
+      setSwaps(s.data.swaps);
+    } catch (e) {
+      toast.error(errorOf(e, 'Could not load the boards'));
+    }
+  }, [round.id]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn: () => Promise<{ data: { message?: string } }>, after?: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      const { data: r } = await fn();
+      if (r?.message) toast.success(r.message);
+      await load();
+      if (after) await after();
+    } catch (e) {
+      toast.error(errorOf(e, 'Something went wrong'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const teamsOn = (b: string) => data.teams.filter((t) => (t.board || data.projects.find((p) => p.id === t.projectId)?.mentorBoard || '') === b).length;
+  const published = round.status === 'PUBLISHED';
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-bold text-gray-900"><FiRepeat className="h-4 w-4 text-blue-600" /> Student swaps</h3>
+            <p className="mt-1 max-w-2xl text-sm text-gray-600">
+              A student asks a student in another team to swap. When the other student accepts, a faculty member from each team&apos;s board approves
+              (one approval if both teams are on the same board). Admin and HOD can approve for any board.
+            </p>
+            {!published && <p className="mt-2 text-sm font-medium text-amber-700">Swaps can be opened once the teams are published.</p>}
+          </div>
+          <button type="button" disabled={busy || !published} className={round.swapsOpen ? ghost : primary}
+            onClick={() => run(() => apiClient.patch(`/projects/rounds/${round.id}`, { swapsOpen: !round.swapsOpen }).then(() => ({ data: { message: round.swapsOpen ? 'Swaps closed to new requests' : 'Students can now ask to swap' } })), reload)}>
+            {round.swapsOpen ? <><FiLock className="h-4 w-4" /> Close swaps</> : <><FiUnlock className="h-4 w-4" /> Open swaps to students</>}
+          </button>
+        </div>
+        <div className="mt-4">
+          {swaps ? <SwapList swaps={swaps} onDone={() => { load(); reload(); }} showAll /> : <Spinner />}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-gray-900">Board faculty</h3>
+            <p className="mt-1 text-sm text-gray-600">Faculty on a board see the swaps for its teams and approve them. Every faculty member can see all teams.</p>
+          </div>
+          <button type="button" className={ghost} disabled={busy} onClick={() => run(() => apiClient.post(`/projects/rounds/${round.id}/board-members/fill`))}>
+            <FiUsers className="h-4 w-4" /> Add project faculty to their boards
+          </button>
+        </div>
+        {!boards ? <Spinner /> : (
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {boards.map((b) => (
+              <div key={b.board} className="rounded-xl border border-gray-200 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-gray-900">Board {b.board} <span className="text-xs font-normal text-gray-500">· {teamsOn(b.board)} teams</span></p>
+                  <button type="button" className="rounded-lg border border-gray-200 px-2 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-50" onClick={() => setAdding(b.board)}>
+                    <FiPlus className="mr-1 inline h-3 w-3" />Add faculty
+                  </button>
+                </div>
+                {!b.members.length ? <p className="mt-2 text-sm text-rose-600">No faculty yet — nobody can approve this board&apos;s swaps except admin/HOD.</p> : (
+                  <ul className="mt-2 space-y-1">
+                    {b.members.map((m) => (
+                      <li key={m.userId} className="flex items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-1.5 text-sm">
+                        <span className="min-w-0 truncate"><b className="font-medium text-gray-900">{m.name}</b> <span className="text-xs text-gray-500">{m.email}</span></span>
+                        <button type="button" aria-label="Remove" disabled={busy} className="text-gray-400 hover:text-rose-600"
+                          onClick={() => window.confirm(`Take ${m.name} off Board ${b.board}?`) && run(() => apiClient.post(`/projects/rounds/${round.id}/board-members/remove`, { board: b.board, userId: m.userId }))}>
+                          <FiX className="h-4 w-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {adding && <AddFaculty board={adding} onClose={() => setAdding(null)}
+        onPick={(userId) => run(() => apiClient.post(`/projects/rounds/${round.id}/board-members`, { board: adding, userId }))} />}
+    </div>
+  );
+}
+
+function AddFaculty({ board, onClose, onPick }: { board: string; onClose: () => void; onPick: (userId: string) => void }) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<{ userId: string; name: string; email: string; role: string }[]>([]);
+  useEffect(() => {
+    if (q.trim().length < 2) return;
+    const t = setTimeout(() => {
+      apiClient.get('/projects/faculty-search', { params: { q } }).then(({ data }) => setHits(data.people)).catch(() => setHits([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-bold text-gray-900">Add faculty to Board {board}</h3>
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-gray-500 hover:bg-gray-100"><FiX className="h-5 w-5" /></button>
+        </div>
+        <div className="relative mt-3">
+          <FiSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or email" className={`${field} pl-9`} />
+        </div>
+        <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto">
+          {q.trim().length >= 2 && hits.map((h) => (
+            <li key={h.userId}>
+              <button type="button" className="w-full rounded-lg px-3 py-2 text-left hover:bg-blue-50" onClick={() => { onPick(h.userId); onClose(); }}>
+                <span className="block text-sm font-semibold text-gray-900">{h.name}</span>
+                <span className="block text-xs text-gray-500">{h.email} · {h.role}</span>
+              </button>
+            </li>
+          ))}
+          {q.trim().length >= 2 && !hits.length && <li className="px-3 py-2 text-sm text-gray-500">No faculty account matches.</li>}
+        </ul>
+      </div>
+    </div>
   );
 }
