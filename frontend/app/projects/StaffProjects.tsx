@@ -1118,6 +1118,44 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
       setBusy(false);
     }
   };
+  // One sheet with every student, then one sheet per board.
+  const exportByBoard = () => {
+    type Row = { 'Student name': string; 'Student ID': string; 'Team ID': string; 'Project title': string; Board: string };
+    const rows: Row[] = data.teams.flatMap((t) => {
+      const p = projectById.get(t.projectId);
+      const board = (t.board || p?.mentorBoard || '').trim() || 'No board';
+      return t.members.map((m) => ({
+        'Student name': data.people[m.userId]?.name || '',
+        'Student ID': data.people[m.userId]?.registrationNumber || '',
+        'Team ID': `Team ${t.number}`,
+        'Project title': p ? `${p.code ? `${p.code} · ` : ''}${p.title}` : '',
+        Board: board,
+      }));
+    });
+    const selected: Row[] = data.selections.map((x) => {
+      const p = projectById.get(x.projectId);
+      return {
+        'Student name': data.people[x.userId]?.name || '',
+        'Student ID': data.people[x.userId]?.registrationNumber || '',
+        'Team ID': 'Selected (no team)',
+        'Project title': p ? `${p.code ? `${p.code} · ` : ''}${p.title}` : '',
+        Board: (p?.mentorBoard || '').trim() || 'No board',
+      };
+    });
+    const sortRows = (list: Row[]) => [...list].sort((a, b) => a.Board.localeCompare(b.Board)
+      || (parseInt(a['Team ID'].replace(/\D/g, ''), 10) || 1e9) - (parseInt(b['Team ID'].replace(/\D/g, ''), 10) || 1e9)
+      || a['Student name'].localeCompare(b['Student name']));
+    const all = sortRows([...rows, ...selected]);
+    const widths = [{ wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 60 }, { wch: 10 }];
+    const sheet = (list: Row[]) => { const ws = XLSX.utils.json_to_sheet(list); ws['!cols'] = widths; return ws; };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet(all), 'All students');
+    const boards = [...new Set(all.map((r) => r.Board))].sort((a, b) => (a === 'No board' ? 1 : b === 'No board' ? -1 : a.localeCompare(b)));
+    for (const b of boards) {
+      XLSX.utils.book_append_sheet(wb, sheet(all.filter((r) => r.Board === b)), (b === 'No board' ? 'No board' : `Board ${b}`).slice(0, 31).replace(/[\\/?*[\]:]/g, '-'));
+    }
+    XLSX.writeFile(wb, `${data.round.title} - students by board.xlsx`);
+  };
   const exportSheet = () => {
     const rows = data.teams.flatMap((t) => {
       const p = projectById.get(t.projectId);
@@ -1187,7 +1225,8 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
             {busy ? <FiLoader className="h-4 w-4 animate-spin" /> : <FiShuffle className="h-4 w-4" />} {data.teams.length ? 'Make teams again' : 'Make teams'}
           </button>
         )}
-        {data.teams.length > 0 && <button type="button" className={ghost} onClick={exportSheet}><FiDownload className="h-4 w-4" /> Excel</button>}
+        {data.teams.length > 0 && <button type="button" className={ghost} onClick={exportByBoard}><FiDownload className="h-4 w-4" /> Students by board (Excel)</button>}
+        {data.teams.length > 0 && <button type="button" className={ghost} onClick={exportSheet}><FiDownload className="h-4 w-4" /> Full team sheet</button>}
         {editable && data.teams.length > 0 && (
           <select className={fieldAuto} value="" disabled={busy} onChange={(e) => newTeam(e.target.value)}>
             <option value="">+ Empty team on…</option>
