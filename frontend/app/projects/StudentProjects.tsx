@@ -562,6 +562,17 @@ function TeamCard({ team, project, rank }: { team: NonNullable<StudentRound['tea
       </div>
       <h2 className="mt-3 text-xl font-bold text-gray-900">{project?.code} · {project?.title}</h2>
       {project?.domain && <p className="mt-1 text-sm text-gray-500">{project.domain}</p>}
+      {team.board && (team.boardFaculty?.length ?? 0) > 0 && (
+        <div className="mt-4 rounded-xl border border-indigo-100 bg-white/70 px-4 py-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Your mentor board — Board {team.board}</h3>
+          <p className="mt-0.5 text-xs text-gray-500">These faculty guide and review your team. You can meet them in person.</p>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {team.boardFaculty!.map((n) => (
+              <li key={n} className="rounded-full bg-indigo-50 px-3 py-1 text-sm font-medium text-indigo-900">{n}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-gray-500">Your team</h3>
       <ul className="mt-2 grid gap-2 sm:grid-cols-2">
         {team.members.map((m) => (

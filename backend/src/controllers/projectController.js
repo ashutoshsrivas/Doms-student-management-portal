@@ -10,6 +10,7 @@ const {
   ProjectTeamMember,
   ProjectSelection,
   ProjectRejection,
+  ProjectBoardMember,
   AcademicSession,
   StudentSession,
   SessionSection,
@@ -981,7 +982,16 @@ async function studentView(round, userId) {
       const mates = await ProjectTeamMember.findAll({ where: { teamId: membership.teamId } });
       mates.forEach((m) => peopleIds.add(m.userId));
       const tp = projects.find((p) => p.id === t.projectId);
-      team = { id: t.id, number: t.number, projectId: t.projectId, board: (t.board || tp?.mentorBoard || '').trim() || null, members: mates.map((m) => m.userId) };
+      const board = (t.board || tp?.mentorBoard || '').trim() || null;
+      // The faculty on the team's mentor board, so students can meet them.
+      let boardFaculty = [];
+      if (board) {
+        const rows = await ProjectBoardMember.findAll({ where: { roundId: round.id } });
+        const ids = rows.filter((r) => r.board.trim().toLowerCase() === board.toLowerCase()).map((r) => r.userId);
+        const fac = await User.findAll({ where: { id: { [Op.in]: ids }, status: 'ACTIVE' }, attributes: ['id', 'firstName', 'lastName'] });
+        boardFaculty = fac.map((u) => fullName(u)).sort((a, b) => a.localeCompare(b));
+      }
+      team = { id: t.id, number: t.number, projectId: t.projectId, board, boardFaculty, members: mates.map((m) => m.userId) };
     }
   }
   const users = await User.findAll({ where: { id: { [Op.in]: [...peopleIds] } }, attributes: ['id', 'firstName', 'lastName', 'email', 'registrationNumber'] });

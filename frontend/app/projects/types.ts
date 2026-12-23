@@ -61,7 +61,7 @@ export type StudentRound = {
   projects: Project[];
   preferences: Preference[];
   proposals: StudentProposal[];
-  team: { id: string; number: number; projectId: string; board: string | null; members: Person[] } | null;
+  team: { id: string; number: number; projectId: string; board: string | null; boardFaculty?: string[]; members: Person[] } | null;
   selection: { projectId: string; members: Person[] } | null;
   swaps?: Swap[];
 };
