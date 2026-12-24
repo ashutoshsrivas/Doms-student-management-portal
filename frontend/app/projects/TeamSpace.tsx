@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import { FiBell, FiCalendar, FiExternalLink, FiLoader, FiMessageSquare, FiSend, FiShield } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import { BoardPost, ChatMessage, errorOf, fmtDateTime } from './types';
+import { FileList } from './ProjectDetail';
 
 type Feed = { board: string | null; chatOpen: boolean; posts: BoardPost[]; messages: ChatMessage[] };
 
@@ -53,6 +54,7 @@ export function PostItem({ p, children }: { p: BoardPost; children?: React.React
           <FiExternalLink className="h-4 w-4" /> {meeting ? 'Join meeting' : 'Open link'}
         </a>
       )}
+      {p.files && p.files.length > 0 && <div className="mt-3"><FileList files={p.files} /></div>}
       <p className="mt-2 text-xs text-gray-400">
         Board {p.board}{p.teamId ? ' · your team only' : ''} · posted {fmtDateTime(p.createdAt)}{p.author ? ` · ${p.author}` : ''}
       </p>

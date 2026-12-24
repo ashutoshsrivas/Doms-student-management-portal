@@ -8,7 +8,7 @@
 const { Op } = require('sequelize');
 const {
   sequelize, ProjectRound, ProjectItem, ProjectPreference, ProjectTeam, ProjectTeamMember,
-  ProjectSelection, ProjectBoardMember, ProjectSwap, ProjectBoardPost, ProjectMark, ProjectTeamMessage, AcademicSession, User,
+  ProjectSelection, ProjectBoardMember, ProjectSwap, ProjectBoardPost, ProjectMark, ProjectTeamMessage, ProjectFile, AcademicSession, User,
 } = require('../models');
 const { _h } = require('./projectController');
 
@@ -237,6 +237,9 @@ const projectSwapController = {
       const shaped = await shapeSwaps(swaps);
       const posts = await ProjectBoardPost.findAll({ where: { roundId: round.id }, order: [['createdAt', 'DESC']] });
       const authors = await people(posts.map((p) => p.authorId));
+      const postFiles = await require('./projectFileController').filesForPosts(posts.map((p) => p.id), req.user.id, admin, true);
+      const meEmail = ((await User.findByPk(req.user.id, { attributes: ['email'] }))?.email || '').trim().toLowerCase();
+      const fileCounts = await ProjectFile.findAll({ where: { roundId: round.id, projectId: { [Op.ne]: null } }, attributes: ['projectId', [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['projectId'], raw: true });
       const marks = await ProjectMark.findAll({ where: { roundId: round.id }, attributes: ['teamId', 'facultyId', 'studentId'] });
       const msgCounts = await ProjectTeamMessage.findAll({
         where: { roundId: round.id }, attributes: ['teamId', [sequelize.fn('COUNT', sequelize.col('id')), 'n']], group: ['teamId'], raw: true,
@@ -245,7 +248,17 @@ const projectSwapController = {
         round: { id: round.id, title: round.title, sessionName: session?.name || '', swapsOpen: !!round.swapsOpen, teamSize: round.teamSize },
         myBoards,
         isAdmin: admin,
-        projects: projects.map(staffProject),
+        // Faculty work as a board: projects are shown without the name of
+        // the faculty who proposed them (staff keep it on the manage screen).
+        projects: projects.map((p) => {
+          const { facultyName, facultyEmail, ...rest } = staffProject(p);
+          return {
+            ...rest,
+            ...(admin ? { facultyName, facultyEmail } : {}),
+            proposedByMe: !!meEmail && (facultyEmail || '').trim().toLowerCase() === meEmail,
+            files: Number(fileCounts.find((c) => c.projectId === p.id)?.n || 0),
+          };
+        }),
         teams: teams.map((t) => {
           const p = projects.find((x) => x.id === t.projectId);
           return { id: t.id, number: t.number, projectId: t.projectId, board: boardOf(t, p), members: members.filter((m) => m.teamId === t.id).map((m) => person(m.userId)) };
@@ -253,6 +266,7 @@ const projectSwapController = {
         lists: projects.filter(isSelection).map((p) => ({ projectId: p.id, members: selections.filter((x) => x.projectId === p.id).map((x) => person(x.userId)) })),
         swaps: shaped.map((s, i) => ({ ...s, canApprove: swaps[i].status === 'ACCEPTED' ? approvalsFor(swaps[i], req.user, myBoards) : [] })),
         posts: posts.map((p) => ({
+          files: postFiles.get(p.id) || [],
           id: p.id, board: p.board, teamId: p.teamId, kind: p.kind, title: p.title, body: p.body, link: p.link,
           meetingAt: p.meetingAt, createdAt: p.createdAt, author: authors.get(p.authorId)?.name || 'Staff',
           canDelete: admin || p.authorId === req.user.id,

@@ -3537,6 +3537,25 @@ const ProjectMark = sequelize.define('ProjectMark', {
   ],
 });
 
+// A file on a project (added by its creator, its board or staff), or
+// attached to a board notice for students.
+const ProjectFile = sequelize.define('ProjectFile', {
+  id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+  roundId: { type: DataTypes.UUID, allowNull: false },
+  projectId: { type: DataTypes.UUID, allowNull: true },
+  postId: { type: DataTypes.UUID, allowNull: true },
+  name: { type: DataTypes.STRING(255), allowNull: false },
+  url: { type: DataTypes.STRING(1000), allowNull: false },
+  size: { type: DataTypes.INTEGER, allowNull: true },
+  mimeType: { type: DataTypes.STRING(120), allowNull: true },
+  uploadedBy: { type: DataTypes.UUID, allowNull: false },
+}, {
+  tableName: 'project_files',
+  timestamps: true,
+  underscored: true,
+  indexes: [{ fields: ['project_id'] }, { fields: ['post_id'] }, { fields: ['round_id'] }],
+});
+
 ProjectItem.belongsTo(ProjectRound, { foreignKey: 'roundId', constraints: false });
 ProjectProposal.hasMany(ProjectProposalMember, { foreignKey: 'proposalId', as: 'Members', constraints: false });
 ProjectTeam.hasMany(ProjectTeamMember, { foreignKey: 'teamId', as: 'Members', constraints: false });
@@ -3570,6 +3589,7 @@ module.exports = {
   ProjectBoardPost,
   ProjectTeamMessage,
   ProjectMark,
+  ProjectFile,
   StudentGoal,
   RoadmapGoalNotice,
   RoadmapMilestone,

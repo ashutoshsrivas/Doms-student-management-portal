@@ -169,6 +169,29 @@ const formMediaUpload = multer({
 // A responder's answer to a file question. Reachable without a login on a
 // public form, so the list is explicit — no HTML, no SVG, nothing that would
 // execute if someone opened the stored object directly.
+// Files on a project or a board notice: documents, sheets, slides, images,
+// zips. Nothing that runs in a browser (no HTML or SVG).
+const projectFileUpload = multer({
+  storage,
+  fileFilter: (req, file, cb) => {
+    const ok = [
+      'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+      'application/pdf',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.ms-powerpoint',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'text/csv', 'text/plain',
+      'application/zip', 'application/x-zip-compressed',
+    ];
+    if (ok.includes(file.mimetype)) return cb(null, true);
+    return cb(new Error('Upload a PDF, Word, Excel, PowerPoint, image, text or zip file'), false);
+  },
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+});
+
 const formAnswerUpload = multer({
   storage,
   fileFilter: (req, file, cb) => {
@@ -218,6 +241,7 @@ module.exports = {
   departmentUpload,
   formMediaUpload,
   formAnswerUpload,
+  projectFileUpload,
   excelUpload,
   resumeUpload,
   assessmentUpload,

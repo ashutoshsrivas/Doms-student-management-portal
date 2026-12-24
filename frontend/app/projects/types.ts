@@ -68,10 +68,19 @@ export type StudentRound = {
 
 export type Criterion = { id: string; name: string; max: number; description?: string | null };
 
+export type SharedFile = {
+  id: string; name: string; url: string; size: number | null; mimeType: string | null; createdAt: string;
+  uploadedBy?: string; canDelete?: boolean;
+};
+
 export type BoardPost = {
   id: string; board: string; teamId: string | null; kind: 'MEETING' | 'NOTICE'; title: string; body: string | null;
   link: string | null; meetingAt: string | null; createdAt: string; author?: string; canDelete?: boolean;
+  files?: SharedFile[];
 };
+
+export const fileSize = (n: number | null) => (!n ? '' : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+export const FILE_ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,.jpg,.jpeg,.png,.webp,.gif';
 
 export type ChatMessage = { id: string; userId: string; name: string; mine: boolean; body: string | null; hidden: boolean; createdAt: string };
 

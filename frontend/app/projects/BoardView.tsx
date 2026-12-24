@@ -7,11 +7,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
 import {
-  FiCheck, FiLoader, FiRepeat, FiSearch, FiUsers, FiX, FiDownload, FiMessageSquare, FiEdit3, FiBell, FiTrash2, FiPlus,
+  FiCheck, FiLoader, FiRepeat, FiSearch, FiUsers, FiX, FiDownload, FiMessageSquare, FiEdit3, FiBell, FiTrash2, FiPlus, FiPaperclip,
 } from 'react-icons/fi';
 import apiClient from '@/app/lib/apiClient';
 import { StaffProject, Swap, SWAP_LABEL, SWAP_TONE, BoardPost, ChatMessage, Criterion, errorOf, fmtDateTime } from './types';
 import { PostItem, ChatBubble } from './TeamSpace';
+import ProjectDetail, { uploadFiles } from './ProjectDetail';
+import { FILE_ACCEPT } from './types';
 
 const btn = 'inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold transition disabled:opacity-50';
 const primary = `${btn} bg-blue-600 text-white hover:bg-blue-700`;
@@ -22,7 +24,7 @@ type BoardRound = {
   round: { id: string; title: string; sessionName: string; swapsOpen: boolean; teamSize: number };
   myBoards: string[];
   isAdmin: boolean;
-  projects: StaffProject[];
+  projects: (StaffProject & { proposedByMe?: boolean; files?: number })[];
   teams: { id: string; number: number; projectId: string; board: string | null; members: P[] }[];
   lists: { projectId: string; members: P[] }[];
   swaps: Swap[];
@@ -190,7 +192,7 @@ export default function BoardView() {
   );
 }
 
-type BTab = 'teams' | 'swaps' | 'notices' | 'assess';
+type BTab = 'teams' | 'projects' | 'swaps' | 'notices' | 'assess';
 
 function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void }) {
   const { round, myBoards, isAdmin, projects, teams, lists, swaps, posts, rubric, assessed, messages } = data;
@@ -201,6 +203,7 @@ function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void })
   const [q, setQ] = useState('');
   const [chatFor, setChatFor] = useState<BoardRound['teams'][number] | null>(null);
   const [markFor, setMarkFor] = useState<string | null>(null);
+  const [projectFor, setProjectFor] = useState<string | null>(null);
   const waiting = swaps.filter((s) => s.status === 'ACCEPTED' && (s.canApprove || []).length).length;
   const teamName = (id: string) => {
     const t = teams.find((x) => x.id === id);
@@ -212,7 +215,7 @@ function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void })
   const shownTeams = teams.filter((t) => board === 'all' || (t.board || '—') === board).filter((t) => {
     if (!term) return true;
     const p = projectById.get(t.projectId);
-    return `${p?.code} ${p?.title} ${p?.facultyName} team ${t.number}`.toLowerCase().includes(term)
+    return `${p?.code} ${p?.title} team ${t.number}`.toLowerCase().includes(term)
       || t.members.some((m) => `${m.name} ${m.registrationNumber}`.toLowerCase().includes(term));
   });
   const boardChips = (
@@ -249,6 +252,7 @@ function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void })
       <div className="flex gap-1 overflow-x-auto rounded-xl bg-gray-100 p-1">
         {([
           ['teams', `Teams (${teams.length})`],
+          ['projects', `Projects (${projects.length})`],
           ['swaps', `Swaps${waiting ? ` (${waiting} for you)` : ''}`],
           ['notices', `Notices & meetings (${posts.length})`],
           ['assess', `Assessment (${marked}/${teams.length})`],
@@ -268,6 +272,8 @@ function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void })
           <SwapList swaps={swaps} onDone={reload} />
         </section>
       )}
+
+      {tab === 'projects' && <ProjectsList data={data} boards={boards} onOpen={setProjectFor} />}
 
       {tab === 'notices' && <Notices data={data} boards={boards} teamName={teamName} reload={reload} />}
 
@@ -299,8 +305,9 @@ function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void })
                     <span className="text-xs text-gray-500">{t.members.length}/{round.teamSize}</span>
                     {a?.faculty ? <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">{a.byMe ? 'Marked by you' : 'Marked'} · {a.faculty} faculty</span> : null}
                   </div>
-                  <p className="mt-2 text-sm font-semibold text-gray-900">{p?.code} · {p?.title}</p>
-                  {p?.facultyName && <p className="text-xs text-gray-500">{p.facultyName}</p>}
+                  <button type="button" onClick={() => p && setProjectFor(p.id)} className="mt-2 block text-left text-sm font-semibold text-gray-900 hover:text-blue-700 hover:underline">
+                    {p?.code} · {p?.title}
+                  </button>
                   <ul className="mt-2 space-y-1">
                     {t.members.map((m) => (
                       <li key={m.id} className="flex justify-between gap-2 text-sm">
@@ -355,6 +362,7 @@ function RoundBoards({ data, reload }: { data: BoardRound; reload: () => void })
       )}
 
       {chatFor && <ChatModal team={chatFor} label={teamName(chatFor.id)} onClose={() => setChatFor(null)} />}
+      {projectFor && <ProjectDetail projectId={projectFor} onClose={() => { setProjectFor(null); reload(); }} />}
       {markFor && <MarkModal teamId={markFor} onClose={() => setMarkFor(null)} onSaved={() => { setMarkFor(null); reload(); }} />}
     </>
   );
@@ -485,14 +493,17 @@ function Notices({ data, boards, teamName, reload }: { data: BoardRound; boards:
   const [form, setForm] = useState({ board: canPostTo[0] || '', teamId: '', kind: 'MEETING', title: '', body: '', link: '', meetingAt: '' });
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  const [attach, setAttach] = useState<File[]>([]);
   const [boardFilter, setBoardFilter] = useState(myBoards[0] || 'all');
   const boardTeams = teams.filter((t) => (t.board || '') === form.board);
   const submit = async () => {
     setBusy(true);
     try {
       const { data: r } = await apiClient.post(`/projects/rounds/${round.id}/posts`, { ...form, teamId: form.teamId || null, meetingAt: form.kind === 'MEETING' && form.meetingAt ? new Date(form.meetingAt).toISOString() : null });
+      if (attach.length && r.id) await uploadFiles(`/projects/posts/${r.id}/files`, attach);
       toast.success(r.message);
       setForm({ ...form, title: '', body: '', link: '', meetingAt: '' });
+      setAttach([]);
       setOpen(false);
       reload();
     } catch (e) {
@@ -564,6 +575,12 @@ function Notices({ data, boards, teamName, reload }: { data: BoardRound; boards:
           <label className="block text-xs font-semibold text-gray-600">Details (optional)
             <textarea className={`${input} mt-1`} rows={3} value={form.body} maxLength={5000} onChange={(e) => setForm({ ...form, body: e.target.value })} />
           </label>
+          <div className="text-xs font-semibold text-gray-600">
+            Files for students (optional, up to 25 MB each)
+            <input type="file" multiple accept={FILE_ACCEPT} className="mt-1 block w-full text-sm font-normal text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-blue-700"
+              onChange={(e) => setAttach(Array.from(e.target.files || []))} />
+            {attach.length > 0 && <p className="mt-1 font-normal text-gray-500">{attach.map((f) => f.name).join(', ')}</p>}
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" className={ghost} onClick={() => setOpen(false)}>Cancel</button>
             <button type="button" className={primary} disabled={busy || !form.title.trim() || !form.board} onClick={submit}>{busy && <FiLoader className="h-4 w-4 animate-spin" />} Post</button>
@@ -587,6 +604,57 @@ function Notices({ data, boards, teamName, reload }: { data: BoardRound; boards:
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+// Every project in the round. Faculty open one to read it in full and, for
+// their board's projects or ones they proposed, add files.
+function ProjectsList({ data, boards, onOpen }: { data: BoardRound; boards: string[]; onOpen: (id: string) => void }) {
+  const { projects, teams, myBoards } = data;
+  const [board, setBoard] = useState<string>('all');
+  const [q, setQ] = useState('');
+  const teamCount = (id: string) => teams.filter((t) => t.projectId === id).length;
+  const term = q.trim().toLowerCase();
+  const shown = projects
+    .filter((p) => board === 'all' || (board === 'mine' ? p.proposedByMe || myBoards.includes(p.mentorBoard || '') : (p.mentorBoard || '—') === board))
+    .filter((p) => !term || `${p.code} ${p.title} ${p.domain}`.toLowerCase().includes(term));
+  return (
+    <section className="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-gray-900">Projects</h2>
+          <p className="mt-1 text-sm text-gray-600">Click a project to see it in full with its files. Faculty on a project&apos;s board can add files for its students.</p>
+        </div>
+        <div className="relative w-full sm:w-72">
+          <FiSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search projects"
+            className="w-full rounded-xl border border-gray-200 py-2 pl-9 pr-3 text-sm focus:border-blue-500 focus:outline-none" />
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {['all', ...(myBoards.length || projects.some((p) => p.proposedByMe) ? ['mine'] : []), ...boards.filter((b) => b !== '—')].map((b) => (
+          <button key={b} type="button" onClick={() => setBoard(b)}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${board === b ? 'bg-gray-900 text-white' : 'border border-gray-200 bg-white text-gray-600'}`}>
+            {b === 'all' ? `All (${projects.length})` : b === 'mine' ? 'My board & mine' : `Board ${b}`}
+          </button>
+        ))}
+      </div>
+      <ul className="mt-4 divide-y divide-gray-100 rounded-xl border border-gray-200">
+        {shown.map((p) => (
+          <li key={p.id}>
+            <button type="button" onClick={() => onOpen(p.id)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left hover:bg-gray-50">
+              <span className="rounded-full bg-gray-900 px-2 py-0.5 text-xs font-bold text-white">{p.code}</span>
+              <span className="min-w-0 flex-1 text-sm font-semibold text-gray-900">{p.title}</span>
+              {p.proposedByMe && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">Proposed by you</span>}
+              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">Board {p.mentorBoard || '—'}</span>
+              <span className="text-xs text-gray-500">{p.selectionMode === 'SELECTION' ? 'Selection list' : `${teamCount(p.id)} team${teamCount(p.id) === 1 ? '' : 's'}`}</span>
+              <span className="inline-flex items-center gap-1 text-xs text-gray-500"><FiPaperclip className="h-3.5 w-3.5" /> {p.files || 0}</span>
+            </button>
+          </li>
+        ))}
+        {!shown.length && <li className="px-4 py-3 text-sm text-gray-500">No project matches.</li>}
+      </ul>
     </section>
   );
 }

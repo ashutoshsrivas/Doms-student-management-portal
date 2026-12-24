@@ -3,6 +3,8 @@ const router = express.Router();
 const ctrl = require('../controllers/projectController');
 const swaps = require('../controllers/projectSwapController');
 const boards = require('../controllers/projectBoardController');
+const files = require('../controllers/projectFileController');
+const { projectFileUpload } = require('../middleware/upload');
 const { authenticateToken } = require('../middleware/auth');
 
 router.use(authenticateToken);
@@ -15,6 +17,10 @@ router.post('/rounds/:id/swaps', swaps.requestSwap);
 router.post('/swaps/:swapId/respond', swaps.respondSwap);
 router.post('/swaps/:swapId/cancel', swaps.cancelSwap);
 router.get('/rounds/:id/team-feed', boards.teamFeed);
+router.get('/items/:projectId/detail', files.detail);
+router.post('/items/:projectId/files', files.withUpload(projectFileUpload.single('file')), files.uploadProjectFile);
+router.post('/posts/:postId/files', files.withUpload(projectFileUpload.single('file')), files.uploadPostFile);
+router.delete('/files/:fileId', files.deleteFile);
 router.post('/rounds/:id/team-messages', boards.sendMessage);
 
 // Faculty (and staff): published teams and swap approvals

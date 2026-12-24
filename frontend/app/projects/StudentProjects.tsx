@@ -13,6 +13,7 @@ import {
 import apiClient from '@/app/lib/apiClient';
 import SwapPanel from './SwapPanel';
 import TeamSpace from './TeamSpace';
+import ProjectDetail from './ProjectDetail';
 import {
   StudentRound, Project, StudentProposal, Person, MemberStatus,
   STATUS_LABEL, STATUS_TONE, ordinal, domainsOf, errorOf, fmtDateTime,
@@ -532,11 +533,25 @@ function ProposeDialog({ roundId, teamSize, project, proposal, onClose, onDone }
   );
 }
 
+function ProjectTitle({ project }: { project?: Project }) {
+  const [open, setOpen] = useState(false);
+  if (!project) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="mt-3 block text-left text-xl font-bold text-gray-900 hover:text-blue-700 hover:underline">
+        {project.code} · {project.title}
+      </button>
+      <p className="mt-0.5 text-xs font-medium text-blue-700">View full project details and files</p>
+      {open && <ProjectDetail projectId={project.id} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function SelectionCard({ selection, project }: { selection: NonNullable<StudentRound['selection']>; project?: Project }) {
   return (
     <section className="overflow-hidden rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50 to-indigo-50 p-5 sm:p-6">
       <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-bold text-white"><FiAward className="h-3.5 w-3.5" /> You have been selected</span>
-      <h2 className="mt-3 text-xl font-bold text-gray-900">{project?.code} · {project?.title}</h2>
+      <ProjectTitle project={project} />
       {project?.domain && <p className="mt-1 text-sm text-gray-500">{project.domain}</p>}
       <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-gray-500">Selected students</h3>
       <ul className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -560,7 +575,7 @@ function TeamCard({ team, project, rank }: { team: NonNullable<StudentRound['tea
         {team.board && <span className="rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white">Board {team.board}</span>}
         {rank ? <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-blue-700">Your {ordinal(rank)} choice</span> : null}
       </div>
-      <h2 className="mt-3 text-xl font-bold text-gray-900">{project?.code} · {project?.title}</h2>
+      <ProjectTitle project={project} />
       {project?.domain && <p className="mt-1 text-sm text-gray-500">{project.domain}</p>}
       {team.board && (team.boardFaculty?.length ?? 0) > 0 && (
         <div className="mt-4 rounded-xl border border-indigo-100 bg-white/70 px-4 py-3">

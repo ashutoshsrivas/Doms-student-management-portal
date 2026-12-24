@@ -1350,7 +1350,6 @@ function TeamsTab({ data, reload }: { data: ManageData; reload: () => Promise<vo
                 <p className="mt-2 text-sm font-semibold text-gray-900">{p?.code} · {p?.title}</p>
               )}
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                {p?.facultyName && <span>{p.facultyName}</span>}
                 <label className="inline-flex items-center gap-1">
                   Board
                   <select className="rounded-lg border border-gray-200 bg-white px-1.5 py-0.5 text-xs font-semibold text-gray-800" disabled={busy}

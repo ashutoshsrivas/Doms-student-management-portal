@@ -3,7 +3,7 @@
 const { Op } = require('sequelize');
 const {
   sequelize, ProjectRound, ProjectItem, ProjectTeam, ProjectTeamMember,
-  ProjectBoardPost, ProjectTeamMessage, ProjectMark, User,
+  ProjectBoardPost, ProjectTeamMessage, ProjectMark, ProjectFile, User,
 } = require('../models');
 const { _h } = require('./projectController');
 const { canView, boardsOfUser, sameBoard, boardOf } = require('./projectSwapController');
@@ -65,10 +65,11 @@ const projectBoardController = {
       limit: 50,
     }) : [];
     const msgs = await ProjectTeamMessage.findAll({ where: { teamId: mine.team.id }, order: [['createdAt', 'DESC']], limit: 200 });
+    const postFiles = await require('./projectFileController').filesForPosts(posts.map((p) => p.id), null, false, false);
     res.json({
       board: mine.board,
       chatOpen: round.chatOpen !== false,
-      posts: posts.map((p) => shapePost(p, true)),
+      posts: posts.map((p) => ({ ...shapePost(p, true), files: postFiles.get(p.id) || [] })),
       messages: await shapeMessages(msgs.reverse(), req.user.id),
     });
   }),
@@ -111,14 +112,15 @@ const projectBoardController = {
     const kind = b.kind === 'MEETING' ? 'MEETING' : 'NOTICE';
     const meetingAt = b.meetingAt ? new Date(b.meetingAt) : null;
     if (meetingAt && Number.isNaN(meetingAt.getTime())) return fail(res, 400, 'Check the meeting time');
-    await ProjectBoardPost.create({ roundId: round.id, board, teamId, kind, title, body: text(b.body, 5000), link, meetingAt, authorId: req.user.id });
-    res.status(201).json({ message: teamId ? 'Posted to the team' : `Posted to every team on Board ${board}` });
+    const created = await ProjectBoardPost.create({ roundId: round.id, board, teamId, kind, title, body: text(b.body, 5000), link, meetingAt, authorId: req.user.id });
+    res.status(201).json({ id: created?.id, message: teamId ? 'Posted to the team' : `Posted to every team on Board ${board}` });
   }),
 
   deletePost: handle('deletePost', async (req, res) => {
     const post = await ProjectBoardPost.findByPk(req.params.postId);
     if (!post) return fail(res, 404, 'Not found');
     if (!canManage(req.user) && post.authorId !== req.user.id) return fail(res, 403, 'Only the person who posted it can remove it');
+    await ProjectFile.destroy({ where: { postId: post.id } });
     await post.destroy();
     res.json({ message: 'Removed' });
   }),
